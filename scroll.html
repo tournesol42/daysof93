@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Days of 93 — Scroll</title>
+<!-- build: scroll-v1-ply-player -->
+<meta name="robots" content="noindex,nofollow">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="/scroll/ply-player.css">
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js" crossorigin>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.tsl.js" crossorigin>
+<style>
+html, body { margin: 0; padding: 0; background: #0A0A0A; }
+.scroll-zone { display: block; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three":        "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
+    "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
+    "three/tsl":    "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.tsl.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/",
+    "@gltf-transform/core": "https://cdn.jsdelivr.net/npm/@gltf-transform/core@4.0.0/dist/core.esm.js",
+    "@gltf-transform/functions": "https://cdn.jsdelivr.net/npm/@gltf-transform/functions@4.0.0/dist/functions.esm.js",
+    "@gltf-transform/extensions": "https://cdn.jsdelivr.net/npm/@gltf-transform/extensions@4.0.0/dist/extensions.esm.js"
+  }
+}
+</script>
+</head>
+<body>
+
+<!-- Zone 1: PLY Player. Shows background + loader at once; the module fills it in. -->
+<section class="scroll-zone plyp" id="zone-ply-player" data-zone="ply-player">
+  <div class="plyp-loader show">LOADING</div>
+</section>
+
+<!-- more zones follow here -->
+
+<script>
+// Starts the Bunny downloads right after first paint, in parallel with three.js loading.
+// The zone module picks these jobs up (window.DO93_SCROLL.prefetch) instead of downloading again.
+(function () {
+  var S = window.DO93_SCROLL = window.DO93_SCROLL || {};
+  S.PLY_SESSION = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/session.json';
+  S.prefetch = {};
+  S.xhr = function (url, type) {
+    var job = { loaded: 0, total: 0, listeners: [] };
+    job.promise = new Promise(function (res, rej) {
+      var x = new XMLHttpRequest();
+      x.open('GET', url); x.responseType = type;
+      x.onprogress = function (ev) { job.loaded = ev.loaded; job.total = ev.lengthComputable ? ev.total : 0; job.listeners.forEach(function (f) { f(job); }); };
+      x.onload = function () { (x.status >= 200 && x.status < 300) ? res(x.response) : rej(new Error('HTTP ' + x.status + ' ' + url)); };
+      x.onerror = function () { rej(new Error('Network error ' + url)); };
+      x.send();
+    });
+    return job;
+  };
+  function start() {
+    var sj = S.prefetch[S.PLY_SESSION] = S.xhr(S.PLY_SESSION, 'text');
+    sj.promise.then(function (txt) {
+      var st = JSON.parse(txt), f = st.files || {};
+      var names = (f.meshes || []).slice(); if (f.audio) names.unshift(f.audio);
+      names.forEach(function (n) {
+        var u = new URL(n, new URL(S.PLY_SESSION, location.href)).href;
+        if (!S.prefetch[u]) S.prefetch[u] = S.xhr(u, /\.obj$/i.test(n) ? 'text' : 'arraybuffer');
+      });
+    }).catch(function () {});
+  }
+  requestAnimationFrame(function () { setTimeout(start, 0); });
+})();
+</script>
+<script type="module">
+import { mountPlyPlayer } from '/scroll/ply-player.js';
+const q = new URLSearchParams(location.search);
+mountPlyPlayer(document.getElementById('zone-ply-player'), {
+  sessionUrl: window.DO93_SCROLL.PLY_SESSION,
+  forceWebGL: q.get('webgl') === '1',
+}).then(z => { (window.DO93_SCROLL.zones = window.DO93_SCROLL.zones || {}).plyPlayer = z; })
+  .catch(e => console.error('[scroll] PLY Player failed to start:', e));
+</script>
+</body>
+</html>
