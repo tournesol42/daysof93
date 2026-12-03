@@ -1,0 +1,280 @@
+// scroll/preview-layer.js
+// Base layer: perspective grid SVG + preview mesh renderer + engine-on-tap
+
+const ADDONS_BASE = 'https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/';
+const DRACO_PATH  = ADDONS_BASE + 'libs/draco/gltf/';
+
+// ── Grid (verbatim from index.html drawField) ─────────────────────────────────
+function _daySeed() {
+  const d = new Date();
+  return d.getFullYear() * 1000 + Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
+}
+function _seededRand(seed) { const x = Math.sin(seed) * 10000; return x - Math.floor(x); }
+const _SEED = _daySeed();
+
+function drawField(svg) {
+  const w = window.innerWidth, h = window.innerHeight;
+  svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+  const camX   = (_seededRand(_SEED + 1) - 0.5) * 40;
+  const camTilt = (_seededRand(_SEED + 2) - 0.5) * 0.02;
+  const vpX = w * 0.5 + camX, vpY = h * 0.62;
+  let lines = '';
+  for (let i = 0; i <= 18; i++) {
+    const t = i / 18, y = vpY + Math.pow(t, 1.8) * (h - vpY), op = (0.34 * (1 - t * 0.65)).toFixed(3);
+    lines += '<line x1="0" y1="' + y + '" x2="' + w + '" y2="' + y + '" stroke="var(--line)" stroke-width="var(--hair)" opacity="' + op + '"/>';
+  }
+  for (let i = 0; i <= 16; i++) {
+    const x = (i / 16) * w;
+    lines += '<line x1="' + x + '" y1="' + h + '" x2="' + (vpX + (x - vpX) * 0.12) + '" y2="' + vpY + '" stroke="var(--line)" stroke-width="var(--hair)" opacity="0.18"/>';
+  }
+  const ay = Math.sin(camTilt);
+  lines += '<line x1="0" y1="' + vpY + '" x2="' + w + '" y2="' + (vpY + ay * w) + '" stroke="var(--axis-x)" stroke-width="var(--hair)" opacity="0.48"/>';
+  lines += '<line x1="' + vpX + '" y1="0" x2="' + vpX + '" y2="' + h + '" stroke="var(--axis-y)" stroke-width="var(--hair)" opacity="0.42"/>';
+  const r = 9;
+  lines += '<circle cx="' + vpX + '" cy="' + vpY + '" r="' + r + '" fill="none" stroke="var(--ink)" stroke-width="var(--hair)" stroke-dasharray="2 3" opacity="0.55"/>';
+  lines += '<line x1="' + (vpX - r - 4) + '" y1="' + vpY + '" x2="' + (vpX + r + 4) + '" y2="' + vpY + '" stroke="var(--ink)" stroke-width="var(--hair)" opacity="0.55"/>';
+  lines += '<line x1="' + vpX + '" y1="' + (vpY - r - 4) + '" x2="' + vpX + '" y2="' + (vpY + r + 4) + '" stroke="var(--ink)" stroke-width="var(--hair)" opacity="0.55"/>';
+  svg.innerHTML = lines;
+}
+
+// ── Shared WebGL canvas (one per page) ───────────────────────────────────────
+let _THREE = null, _renderer = null, _rafId = null, _tabHidden = false;
+const _registeredZones = [];
+
+async function _ensureRenderer() {
+  if (_renderer) return;
+  _THREE = await import('https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js');
+
+  const canvas = document.createElement('canvas');
+  canvas.id = 'scroll-preview-canvas';
+  canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;';
+  document.body.prepend(canvas);
+
+  _renderer = new _THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
+  _renderer.setPixelRatio(window.devicePixelRatio);
+  _renderer.setSize(window.innerWidth, window.innerHeight);
+  _renderer.autoClear = false;
+  _renderer.setScissorTest(true);
+  _renderer.setClearColor(0x000000, 0);
+
+  window.addEventListener('resize', () => {
+    _renderer.setSize(window.innerWidth, window.innerHeight);
+    for (const z of _registeredZones) {
+      if (z.camera) {
+        z.camera.aspect = window.innerWidth / window.innerHeight;
+        z.camera.updateProjectionMatrix();
+      }
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    _tabHidden = document.hidden;
+    if (!_tabHidden) _scheduleRaf();
+  });
+}
+
+function _scheduleRaf() {
+  if (_rafId || _tabHidden || !_renderer) return;
+  _rafId = requestAnimationFrame(_frame);
+}
+
+let _lastNow = 0;
+function _frame(now) {
+  _rafId = null;
+  const dt = Math.min((now - _lastNow) / 1000, 0.1);
+  _lastNow = now;
+
+  _renderer.clear();
+  let needsMore = false;
+
+  for (const z of _registeredZones) {
+    if (!z.ready || z.engineMounted || !z.inView) continue;
+    needsMore = true;
+    if (z.pivotGroup) z.pivotGroup.rotation.y += dt * 0.3;
+
+    const rect = z.element.getBoundingClientRect();
+    const sy = window.innerHeight - rect.bottom;
+    _renderer.setScissor(rect.left, sy, rect.width, rect.height);
+    _renderer.setViewport(rect.left, sy, rect.width, rect.height);
+    _renderer.render(z.scene, z.camera);
+  }
+
+  if (needsMore) _scheduleRaf();
+}
+
+// ── Zone setup ────────────────────────────────────────────────────────────────
+async function _setupZone(cfg) {
+  const z = {
+    element:       cfg.element,
+    sessionUrl:    cfg.sessionUrl,
+    previewUrl:    cfg.previewUrl,
+    meshUrl:       cfg.meshUrl,
+    startDensity:  cfg.startDensity,
+    forceWebGL:    cfg.forceWebGL,
+    scene:         null,
+    camera:        null,
+    pivotGroup:    null,
+    ready:         false,
+    engineMounted: false,
+    inView:        false,
+  };
+  _registeredZones.push(z);
+
+  // Fetch session.json — store in DO93_SCROLL.prefetch so engine can reuse the download
+  const S = window.DO93_SCROLL || {};
+  if (S.xhr && S.prefetch && !S.prefetch[z.sessionUrl]) {
+    S.prefetch[z.sessionUrl] = S.xhr(z.sessionUrl, 'text');
+    S.prefetch[z.sessionUrl].promise.catch(() => {});
+  }
+  let sessText = null;
+  try {
+    sessText = S.prefetch && S.prefetch[z.sessionUrl]
+      ? await S.prefetch[z.sessionUrl].promise
+      : await fetch(z.sessionUrl).then(r => r.text());
+  } catch (e) { console.warn('[Preview] session fetch failed', e); }
+
+  const cur = sessText ? (JSON.parse(sessText).current || {}) : {};
+
+  // Apply background colour from preset immediately (before mesh loads)
+  const bgColor = cur.bgColor || '#0A0A0A';
+  z.element.style.background = bgColor;
+
+  // Ensure shared canvas + renderer
+  await _ensureRenderer();
+
+  // Build scene (no scene.background — canvas is transparent; zone element carries the bg colour)
+  z.scene  = new _THREE.Scene();
+  z.camera = new _THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 1000);
+  if (Array.isArray(cur.camPos)    && cur.camPos.length    === 3) z.camera.position.fromArray(cur.camPos);
+  else                                                             z.camera.position.set(0, 0, 3);
+  const tgt = Array.isArray(cur.camTarget) && cur.camTarget.length === 3 ? cur.camTarget : [0, 0, 0];
+  z.camera.lookAt(...tgt);
+
+  // Load preview GLB
+  const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([
+    import(ADDONS_BASE + 'loaders/GLTFLoader.js'),
+    import(ADDONS_BASE + 'loaders/DRACOLoader.js'),
+  ]);
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath(DRACO_PATH);
+  const loader = new GLTFLoader();
+  loader.setDRACOLoader(dracoLoader);
+
+  const meshColor     = cur.meshColor    || '#8A9597';
+  const wireframeMode = !!cur.wireframeMode;
+  const wireframeOnly = !!cur.wireframeOnly;
+  const wfQuadMode    = cur.wfQuadMode !== false;  // default true = EdgesGeometry
+
+  loader.load(z.previewUrl, gltf => {
+    gltf.scene.updateMatrixWorld(true);
+    const pivotGroup = new _THREE.Group();
+
+    gltf.scene.traverse(c => {
+      if (!c.isMesh) return;
+      const geo = c.geometry.clone();
+      geo.applyMatrix4(c.matrixWorld);
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+
+      if (!wireframeOnly) {
+        pivotGroup.add(new _THREE.Mesh(geo,
+          new _THREE.MeshBasicMaterial({ color: new _THREE.Color(meshColor) })));
+      }
+      if (wireframeMode) {
+        const wfGeo = wfQuadMode
+          ? new _THREE.EdgesGeometry(geo, 1)
+          : new _THREE.WireframeGeometry(geo);
+        pivotGroup.add(new _THREE.LineSegments(wfGeo,
+          new _THREE.LineBasicMaterial({ color: new _THREE.Color(meshColor) })));
+      }
+    });
+
+    // Centre same as loadGLB in ply-player.js
+    const box = new _THREE.Box3().setFromObject(pivotGroup);
+    const ctr = new _THREE.Vector3();
+    box.getCenter(ctr);
+    pivotGroup.position.sub(ctr);
+
+    z.scene.add(pivotGroup);
+    z.pivotGroup = pivotGroup;
+    z.ready = true;
+
+    // Preview visible — start engine asset prefetch (mesh + audio)
+    if (S.startPrefetch) S.startPrefetch();
+
+    _scheduleRaf();
+  }, undefined, err => console.error('[Preview] GLB load error:', err));
+
+  // IntersectionObserver: only render in-view zones
+  const io = new IntersectionObserver(entries => {
+    for (const en of entries) {
+      z.inView = en.isIntersecting;
+      if (z.inView) _scheduleRaf();
+    }
+  }, { threshold: 0 });
+  io.observe(z.element);
+
+  // Tap = first click (a scroll doesn't fire 'click')
+  z.element.addEventListener('click', ev => _startEngine(z), { once: true });
+}
+
+// ── Engine on tap ─────────────────────────────────────────────────────────────
+async function _startEngine(z) {
+  if (z.engineMounted) return;
+  z.engineMounted = true;
+
+  // Create AudioContext in this gesture (iOS unlock)
+  let audioCtx = null;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
+  try {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (_) {}
+
+  // Dynamically import PLY Player (not loaded before tap)
+  let mountPlyPlayer;
+  try {
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=7'));
+  } catch (e) {
+    console.error('[scroll] Failed to load PLY Player:', e);
+    z.engineMounted = false;
+    return;
+  }
+
+  // Zone starts invisible over the preview — will fade in when engine is ready
+  Object.assign(z.element.style, {
+    opacity:    '0',
+    transition: 'none',
+    position:   'relative',
+    zIndex:     '2',
+  });
+
+  mountPlyPlayer(z.element, {
+    sessionUrl:          z.sessionUrl,
+    meshUrl:             z.meshUrl,
+    startDensity:        z.startDensity,
+    forceWebGL:          z.forceWebGL,
+    audioContext:        audioCtx,
+    tapAlreadyRequested: true,
+    onReady() {
+      // Crossfade: engine fades in over 0.6 s, then stop preview for this zone
+      z.element.style.transition = 'opacity 0.6s ease';
+      z.element.style.opacity    = '1';
+      setTimeout(() => { z.ready = false; }, 700);
+    },
+  }).catch(e => {
+    console.error('[scroll] PLY Player mount failed:', e);
+    z.element.style.opacity = '1';
+    z.engineMounted = false;
+  });
+}
+
+// ── Public API ────────────────────────────────────────────────────────────────
+export function initPreviewLayer(zones) {
+  // Grid SVG (redrawn on resize)
+  const gridSvg = document.getElementById('scroll-field');
+  if (gridSvg) {
+    drawField(gridSvg);
+    window.addEventListener('resize', () => drawField(gridSvg));
+  }
+  // Start each zone's base layer
+  zones.forEach(cfg => _setupZone(cfg));
+}

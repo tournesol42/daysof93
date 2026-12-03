@@ -717,7 +717,7 @@ const TEMPLATE = `<div id="plyp-viewer">
 
 /**
  * Mount the PLY Player into a zone element.
- * opts: { sessionUrl, forceWebGL, maxPixelRatio, startDensity }
+ * opts: { sessionUrl, meshUrl, forceWebGL, maxPixelRatio, startDensity, audioContext, tapAlreadyRequested, onReady }
  * Returns the zone API (activate / deactivate / loadFromUrls / backend).
  */
 export async function mountPlyPlayer(root, opts = {}) {
@@ -2300,8 +2300,12 @@ function applyPreset(p, { rebuildFilters = true, morphAudioOnly = false } = {}) 
 // ── Audio ─────────────────────────────────────────────────────────────────────
 function ensureAudioCtx() {
   if (!audioCtx) {
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}  // iOS: ignore silent switch
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (opts.audioContext) {
+      audioCtx = opts.audioContext;
+    } else {
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}  // iOS: ignore silent switch
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
 }
@@ -3508,6 +3512,7 @@ async function loadSession(st, getFile) {
   }
   zone.requestRender();
   zone.onStage(null);
+  if (opts.onReady) opts.onReady();
   await audioDone;
   const _mf = presets.filter(Boolean);
   audioMorphPos = _mf.length >= 2 ? (parseInt($('morph-slider').value) / 100) * (_mf.length - 1) : 0;
@@ -3760,10 +3765,12 @@ $('url-load-btn').addEventListener('click', () => {
 zone.loadFromUrls = loadFromUrls;
 zone._debug = { scene, camera, renderer, get presets() { return presets; } };
 zone.requestRender();
+if (opts.audioContext) ensureAudioCtx();
+if (opts.tapAlreadyRequested) _tapWantsPlay = true;
 if (opts.sessionUrl) {
   $('url-session').value = opts.sessionUrl;
   $('upload-area').classList.add('hidden');
-  loadFromUrls(opts.sessionUrl).catch(e => { console.error('[PLY Player] session load failed:', e); zone.onStage('load failed'); });
+  loadFromUrls(opts.sessionUrl, opts.meshUrl || null, null).catch(e => { console.error('[PLY Player] session load failed:', e); zone.onStage('load failed'); });
 }
 
 return zone;

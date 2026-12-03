@@ -4,20 +4,30 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: scroll-v6-density80-quality -->
+<!-- build: scroll-v7-base-layer-preview -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="/scroll/ply-player.css">
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js" crossorigin>
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.tsl.js" crossorigin>
+<link rel="stylesheet" href="/scroll/ply-player.css?v=7">
+<!-- Preload preview renderer's Three.js (plain WebGL, no WebGPU, works on all iPhones) -->
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js" crossorigin>
 <style>
+:root {
+  --line:   rgba(255,255,255,0.18);
+  --axis-x: rgba(255,255,255,0.28);
+  --axis-y: rgba(255,255,255,0.28);
+  --ink:    #ffffff;
+  --hair:   0.75px;
+}
 html, body { margin: 0; padding: 0; background: #0A0A0A; }
-.scroll-zone { display: block; }
-.scroll-placeholder { height: 100vh; height: 100svh; display: flex; align-items: center; justify-content: center;
+/* Grid SVG — fixed base layer, z-index:0 */
+.field { position: fixed; inset: 0; z-index: 0; pointer-events: none; width: 100%; height: 100%; }
+/* Zone sizing */
+.scroll-zone { display: block; position: relative; width: 100%; height: 100vh; height: 100svh; }
+.scroll-placeholder { display: flex; align-items: center; justify-content: center;
   font: 10px 'Space Mono', monospace; letter-spacing: 0.3em; color: #444; border-top: 1px solid #222; }
 </style>
 <script type="importmap">
@@ -26,30 +36,31 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
     "three":        "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
     "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
     "three/tsl":    "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.tsl.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/",
-    "@gltf-transform/core": "https://cdn.jsdelivr.net/npm/@gltf-transform/core@4.0.0/dist/core.esm.js",
-    "@gltf-transform/functions": "https://cdn.jsdelivr.net/npm/@gltf-transform/functions@4.0.0/dist/functions.esm.js",
-    "@gltf-transform/extensions": "https://cdn.jsdelivr.net/npm/@gltf-transform/extensions@4.0.0/dist/extensions.esm.js"
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"
   }
 }
 </script>
 </head>
 <body>
 
-<!-- Zone 1: PLY Player. Shows background + loader at once; the module fills it in. -->
-<section class="scroll-zone plyp" id="zone-ply-player" data-zone="ply-player">
-  <div class="plyp-loader show">LOADING</div>
-</section>
+<!-- z-index:0 — fixed grid SVG (drawn by preview-layer.js) -->
+<svg class="field" id="scroll-field" preserveAspectRatio="xMidYMid slice"></svg>
 
-<!-- Placeholder zone (for testing scroll + pause). Replace with real zones. -->
+<!-- z-index:1 — shared WebGL preview canvas (created by preview-layer.js, prepended to body) -->
+
+<!-- z-index:2 — zone element (set by preview-layer.js on tap, when engine fades in) -->
+<section class="scroll-zone" id="zone-ply-player" data-zone="ply-player"></section>
+
 <section class="scroll-zone scroll-placeholder" data-zone="placeholder">ZONE 2</section>
 
 <script>
-// Starts the Bunny downloads right after first paint, in parallel with three.js loading.
-// The zone module picks these jobs up (window.DO93_SCROLL.prefetch) instead of downloading again.
+// Prefetch: session.json only at first. Mesh + audio start after preview GLB loads
+// (called from preview-layer.js once the preview mesh shows).
 (function () {
   var S = window.DO93_SCROLL = window.DO93_SCROLL || {};
-  S.PLY_SESSION = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/session.json';
+  S.PLY_SESSION  = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/session.json';
+  S.MESH_URL     = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/mesh_160k_notex_draco.glb';
+  S.PREVIEW_URL  = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/preview_25k_draco.glb';
   S.prefetch = {};
   S.xhr = function (url, type) {
     var job = { loaded: 0, total: 0, listeners: [] };
@@ -57,19 +68,24 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
       var x = new XMLHttpRequest();
       x.open('GET', url); x.responseType = type;
       x.onprogress = function (ev) { job.loaded = ev.loaded; job.total = ev.lengthComputable ? ev.total : 0; job.listeners.forEach(function (f) { f(job); }); };
-      x.onload = function () { (x.status >= 200 && x.status < 300) ? res(x.response) : rej(new Error('HTTP ' + x.status + ' ' + url)); };
+      x.onload  = function () { (x.status >= 200 && x.status < 300) ? res(x.response) : rej(new Error('HTTP ' + x.status + ' ' + url)); };
       x.onerror = function () { rej(new Error('Network error ' + url)); };
       x.send();
     });
     return job;
   };
-  // Idempotent: runs after first paint, or earlier if the zone module asks for it (three.js cached).
+  // startPrefetch() is called by preview-layer.js after the preview mesh appears.
+  // It downloads session.json (for mesh/audio filenames) + mesh + audio.
   var started = false;
-  S.startPrefetch = start;
-  function start() {
+  S.startPrefetch = function () {
     if (started) return; started = true;
     var sj = S.prefetch[S.PLY_SESSION] = S.xhr(S.PLY_SESSION, 'text');
     sj.promise.catch(function () {});
+    // Pre-fetch engine mesh immediately (we already know the URL)
+    if (!S.prefetch[S.MESH_URL]) {
+      S.prefetch[S.MESH_URL] = S.xhr(S.MESH_URL, 'arraybuffer');
+      S.prefetch[S.MESH_URL].promise.catch(function () {});
+    }
     sj.promise.then(function (txt) {
       var st = JSON.parse(txt), f = st.files || {};
       var names = (f.meshes || []).slice(); if (f.audio) names.unshift(f.audio);
@@ -78,19 +94,22 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
         if (!S.prefetch[u]) { S.prefetch[u] = S.xhr(u, /\.obj$/i.test(n) ? 'text' : 'arraybuffer'); S.prefetch[u].promise.catch(function () {}); }
       });
     }).catch(function () {});
-  }
-  requestAnimationFrame(function () { setTimeout(start, 0); });
+  };
 })();
 </script>
 <script type="module">
-import { mountPlyPlayer } from '/scroll/ply-player.js';
+import { initPreviewLayer } from '/scroll/preview-layer.js?v=7';
 const q = new URLSearchParams(location.search);
-mountPlyPlayer(document.getElementById('zone-ply-player'), {
-  sessionUrl: window.DO93_SCROLL.PLY_SESSION,
-  forceWebGL: q.get('webgl') === '1',
-  startDensity: 80,
-}).then(z => { (window.DO93_SCROLL.zones = window.DO93_SCROLL.zones || {}).plyPlayer = z; })
-  .catch(e => console.error('[scroll] PLY Player failed to start:', e));
+initPreviewLayer([
+  {
+    element:      document.getElementById('zone-ply-player'),
+    sessionUrl:   window.DO93_SCROLL.PLY_SESSION,
+    meshUrl:      window.DO93_SCROLL.MESH_URL,
+    previewUrl:   window.DO93_SCROLL.PREVIEW_URL,
+    startDensity: 100,
+    forceWebGL:   q.get('webgl') === '1',
+  },
+]);
 </script>
 </body>
 </html>
