@@ -299,7 +299,6 @@ const TEMPLATE = `<div id="plyp-viewer">
     </div>
     <input type="file" id="plyp-file-input" accept=".ply,.obj,.glb" style="display:none">
     <div id="plyp-loader" class="plyp-loader show">LOADING</div>
-    <button id="plyp-zone-play" class="plyp-zone-btn plyp-zone-play" style="display:none" disabled>LOADING</button>
     <div id="plyp-drop-overlay">DROP PLY, OBJ OR GLB FILE</div>
     <div id="plyp-status-bar">
       <span class="st-label">FILE <span class="st-val" id="plyp-st-file">—</span></span>
@@ -3593,7 +3592,6 @@ async function importPackage() {
 // ══ [scroll port] Zone glue: activation, render gating, loader, Play button, URL loading ══════════
 const canvasEl   = renderer.domElement;
 const loaderEl   = $('loader');
-const playBtn    = $('zone-play');
 let _progress = {};      // label -> {loaded,total}
 let _stage    = null;
 let _audioState = 'none';
@@ -3613,12 +3611,12 @@ function _drawLoader() {
 }
 function _queueLoader() { if (!_loaderRaf) _loaderRaf = requestAnimationFrame(_drawLoader); }
 
+// Music starts on the first tap/click on the zone's canvas (no button). A scroll is not a tap.
+// A tap before the audio is decoded unlocks the AudioContext in that gesture (iOS needs this);
+// playback then starts as soon as decoding is done.
+let _tapWantsPlay = false, _tapStarted = false;
 function _syncPlay() {
-  const ready = _audioState === 'ready';
-  const busy  = _audioState === 'loading' || _audioState === 'decoding';
-  playBtn.style.display = (ready || busy) ? '' : 'none';
-  playBtn.disabled = !ready;
-  playBtn.textContent = ready ? 'PLAY' : 'LOADING';
+  if (_tapWantsPlay && !_tapStarted && _audioState === 'ready' && !audioPlaying) { _tapStarted = true; startAudio(); }
 }
 
 Object.assign(zone, {
@@ -3661,7 +3659,12 @@ Object.assign(zone, {
 });
 
 zone.setConsole(sidebarOpen);
-playBtn.addEventListener('click', () => { if (_audioState !== 'ready') return; startAudio(); });
+canvasEl.addEventListener('click', () => {
+  if (_tapStarted) return;
+  _tapWantsPlay = true;
+  ensureAudioCtx();
+  _syncPlay();
+});
 
 const _io = new IntersectionObserver(entries => {
   for (const en of entries) {
