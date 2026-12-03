@@ -300,7 +300,6 @@ const TEMPLATE = `<div id="plyp-viewer">
     <input type="file" id="plyp-file-input" accept=".ply,.obj,.glb" style="display:none">
     <div id="plyp-loader" class="plyp-loader show">LOADING</div>
     <button id="plyp-zone-play" class="plyp-zone-btn plyp-zone-play" style="display:none" disabled>LOADING</button>
-    <button id="plyp-zone-release" class="plyp-zone-btn plyp-zone-release" title="Release (Esc)">&times;</button>
     <div id="plyp-drop-overlay">DROP PLY, OBJ OR GLB FILE</div>
     <div id="plyp-status-bar">
       <span class="st-label">FILE <span class="st-val" id="plyp-st-file">—</span></span>
@@ -729,7 +728,7 @@ const $ = id => document.getElementById('plyp-' + id);
 const zone = {
   _active: false, _inView: true, _running: false, _renderQueued: false,
   isActive() { return this._active; }, isInView() { return this._inView; },
-  activate() {}, deactivate() {}, update() {}, requestRender() {},
+  activate() {}, deactivate() {}, setConsole() {}, update() {}, requestRender() {},
   onAudioState() {}, onStage() {}, onProgress() {},
 };
 
@@ -2711,11 +2710,12 @@ function setSidebar(open, store = true) {
   root.classList.toggle('sb-closed', !open);
   $('sb-tab').textContent = open ? '▶' : '◀';
   if (store) { try { localStorage.setItem(SB_KEY, open ? '1' : '0'); } catch (e) {} }
+  zone.setConsole(open);
 }
 if (!sidebarOpen) setSidebar(false, false);
 $('sb-tab').addEventListener('click', () => setSidebar(!sidebarOpen));
 const _onKey = e => {
-  if (!zone.isActive() || !zone.isInView()) return;
+  if (!zone.isInView()) return;
   if (e.key === 'Tab' && !e.target.matches('input, select, textarea, [contenteditable]')) {
     e.preventDefault(); setSidebar(!sidebarOpen);
   }
@@ -3594,7 +3594,6 @@ async function importPackage() {
 const canvasEl   = renderer.domElement;
 const loaderEl   = $('loader');
 const playBtn    = $('zone-play');
-const releaseBtn = $('zone-release');
 let _progress = {};      // label -> {loaded,total}
 let _stage    = null;
 let _audioState = 'none';
@@ -3623,22 +3622,17 @@ function _syncPlay() {
 }
 
 Object.assign(zone, {
-  activate() {
-    if (zone._active) return;
-    zone._active = true;
-    root.classList.add('plyp-active');
-    controls.enabled = true;
-    canvasEl.style.touchAction = 'none';
+  // Mouse/touch control of the model (rotate/zoom/pan) only while the console is open.
+  // Console closed: the page scrolls over the zone and the model can't be moved.
+  setConsole(open) {
+    zone._active = !!open;
+    root.classList.toggle('plyp-active', zone._active);
+    controls.enabled = zone._active;
+    canvasEl.style.touchAction = zone._active ? 'none' : 'pan-y';
     zone.update();
   },
-  deactivate() {
-    if (!zone._active) return;
-    zone._active = false;
-    root.classList.remove('plyp-active');
-    controls.enabled = false;
-    canvasEl.style.touchAction = 'pan-y';
-    zone.update();
-  },
+  activate() { zone.update(); },
+  deactivate() { zone.update(); },
   update() {
     const run = zone._inView && !document.hidden && (zone._active || audioPlaying);
     if (run === zone._running) return;
@@ -3658,7 +3652,6 @@ Object.assign(zone, {
   },
   onAudioState(s) {
     _audioState = s;
-    if (s === 'playing') zone.activate();
     _syncPlay();
     zone.update();
   },
@@ -3667,25 +3660,12 @@ Object.assign(zone, {
   backend: backendName,
 });
 
-// Inactive: page scrolls over the canvas; a tap (no drag) activates. OrbitControls only while active.
-controls.enabled = false;
-canvasEl.style.touchAction = 'pan-y';
-let _tapStart = null;
-canvasEl.addEventListener('pointerdown', e => { if (!zone._active) _tapStart = { x: e.clientX, y: e.clientY }; });
-canvasEl.addEventListener('pointerup', e => {
-  if (zone._active || !_tapStart) return;
-  if (Math.hypot(e.clientX - _tapStart.x, e.clientY - _tapStart.y) < 10) zone.activate();
-  _tapStart = null;
-});
-$('console').addEventListener('pointerdown', () => zone.activate());
-releaseBtn.addEventListener('click', e => { e.stopPropagation(); zone.deactivate(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && zone._active && zone._inView) zone.deactivate(); });
-playBtn.addEventListener('click', () => { if (_audioState !== 'ready') return; zone.activate(); startAudio(); });
+zone.setConsole(sidebarOpen);
+playBtn.addEventListener('click', () => { if (_audioState !== 'ready') return; startAudio(); });
 
 const _io = new IntersectionObserver(entries => {
   for (const en of entries) {
     zone._inView = en.isIntersecting;
-    if (!zone._inView) zone.deactivate();
     zone.update();
     if (zone._inView) zone.requestRender();
   }

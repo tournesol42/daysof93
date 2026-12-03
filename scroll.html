@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: scroll-v2-prefetch-once -->
+<!-- build: scroll-v3-console-controls -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
@@ -17,6 +17,8 @@
 <style>
 html, body { margin: 0; padding: 0; background: #0A0A0A; }
 .scroll-zone { display: block; }
+.scroll-placeholder { height: 100vh; height: 100svh; display: flex; align-items: center; justify-content: center;
+  font: 10px 'Space Mono', monospace; letter-spacing: 0.3em; color: #444; border-top: 1px solid #222; }
 </style>
 <script type="importmap">
 {
@@ -39,7 +41,8 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
   <div class="plyp-loader show">LOADING</div>
 </section>
 
-<!-- more zones follow here -->
+<!-- Placeholder zone (for testing scroll + pause). Replace with real zones. -->
+<section class="scroll-zone scroll-placeholder" data-zone="placeholder">ZONE 2</section>
 
 <script>
 // Starts the Bunny downloads right after first paint, in parallel with three.js loading.
