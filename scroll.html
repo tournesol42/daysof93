@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: scroll-v5-console-closed -->
+<!-- build: scroll-v6-density80-quality -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
@@ -88,6 +88,7 @@ const q = new URLSearchParams(location.search);
 mountPlyPlayer(document.getElementById('zone-ply-player'), {
   sessionUrl: window.DO93_SCROLL.PLY_SESSION,
   forceWebGL: q.get('webgl') === '1',
+  startDensity: 80,
 }).then(z => { (window.DO93_SCROLL.zones = window.DO93_SCROLL.zones || {}).plyPlayer = z; })
   .catch(e => console.error('[scroll] PLY Player failed to start:', e));
 </script>

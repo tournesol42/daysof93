@@ -717,7 +717,7 @@ const TEMPLATE = `<div id="plyp-viewer">
 
 /**
  * Mount the PLY Player into a zone element.
- * opts: { sessionUrl, forceWebGL, maxPixelRatio }
+ * opts: { sessionUrl, forceWebGL, maxPixelRatio, startDensity }
  * Returns the zone API (activate / deactivate / loadFromUrls / backend).
  */
 export async function mountPlyPlayer(root, opts = {}) {
@@ -734,7 +734,8 @@ const zone = {
 const container = $('canvas-container');
 
 const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: !!opts.forceWebGL });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, opts.maxPixelRatio || 2));
+const _isTouchPhone = window.matchMedia('(pointer: coarse)').matches;
+renderer.setPixelRatio(_isTouchPhone ? Math.min(window.devicePixelRatio, 2) : window.devicePixelRatio);
 renderer.setSize(container.clientWidth, container.clientHeight);
 container.appendChild(renderer.domElement);
 await renderer.init();
@@ -802,6 +803,7 @@ const MIN_FACES = 500; // log-scale floor for density slider
 
 // Density / clip
 let densityPct    = 100;
+let _startDensityApplied = false;
 let splatFullRange = false;
 let densitySeed   = 42;
 let densityTimer  = null;
@@ -3495,6 +3497,10 @@ async function loadSession(st, getFile) {
     f.__ab = null;
   }
   if (st.current) {
+    if (!_startDensityApplied && typeof opts.startDensity === 'number') {
+      st.current = Object.assign({}, st.current, { densityPct: opts.startDensity });
+      _startDensityApplied = true;
+    }
     zone.onStage('applying look'); await new Promise(r => setTimeout(r, 30));
     applyPreset(st.current, { rebuildFilters: true });
     await new Promise(r => setTimeout(r, 0));
