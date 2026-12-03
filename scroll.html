@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: scroll-v1-ply-player -->
+<!-- build: scroll-v2-prefetch-once -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
@@ -60,14 +60,19 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
     });
     return job;
   };
+  // Idempotent: runs after first paint, or earlier if the zone module asks for it (three.js cached).
+  var started = false;
+  S.startPrefetch = start;
   function start() {
+    if (started) return; started = true;
     var sj = S.prefetch[S.PLY_SESSION] = S.xhr(S.PLY_SESSION, 'text');
+    sj.promise.catch(function () {});
     sj.promise.then(function (txt) {
       var st = JSON.parse(txt), f = st.files || {};
       var names = (f.meshes || []).slice(); if (f.audio) names.unshift(f.audio);
       names.forEach(function (n) {
         var u = new URL(n, new URL(S.PLY_SESSION, location.href)).href;
-        if (!S.prefetch[u]) S.prefetch[u] = S.xhr(u, /\.obj$/i.test(n) ? 'text' : 'arraybuffer');
+        if (!S.prefetch[u]) { S.prefetch[u] = S.xhr(u, /\.obj$/i.test(n) ? 'text' : 'arraybuffer'); S.prefetch[u].promise.catch(function () {}); }
       });
     }).catch(function () {});
   }

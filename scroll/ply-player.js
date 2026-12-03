@@ -3725,6 +3725,7 @@ async function loadFromUrls(sessionUrl, meshUrl, audioUrl) {
   sessionUrl = (sessionUrl || '').trim(); meshUrl = (meshUrl || '').trim(); audioUrl = (audioUrl || '').trim();
   if (!sessionUrl && !meshUrl && !audioUrl) return;
   let st;
+  if (BOOT.startPrefetch) BOOT.startPrefetch();  // make sure the page prefetch owns the downloads (no duplicates)
   if (sessionUrl) {
     zone.onStage('loading session');
     const txt = await trackJob(getJob(sessionUrl, 'text'), 'SESSION');
