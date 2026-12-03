@@ -2702,8 +2702,8 @@ const _ro = new ResizeObserver(onResize); _ro.observe(container);
 // ── Sidebar toggle ────────────────────────────────────────────────────────────
 const SB_KEY = 'do93.scroll.plyp.sidebar';
 let _sbStored = null; try { _sbStored = localStorage.getItem(SB_KEY); } catch (e) {}
-// [scroll port] no stored choice: open on desktop (as the original), closed on narrow screens
-let sidebarOpen = _sbStored === null ? root.clientWidth >= 720 : _sbStored !== '0';
+// [scroll port] console closed unless this browser has opened it before
+let sidebarOpen = _sbStored === '1';
 function setSidebar(open, store = true) {
   sidebarOpen = open;
   root.classList.toggle('sb-closed', !open);
