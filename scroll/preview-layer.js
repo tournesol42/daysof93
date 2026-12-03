@@ -37,6 +37,32 @@ function drawField(svg) {
   svg.innerHTML = lines;
 }
 
+// ── Grid colour (follows background) ─────────────────────────────────────────
+const GRID_CONTRAST = 0.35;
+
+function _hexLuminance(hex) {
+  const r = parseInt(hex.slice(1,3),16)/255;
+  const g = parseInt(hex.slice(3,5),16)/255;
+  const b = parseInt(hex.slice(5,7),16)/255;
+  const lin = c => c <= 0.04045 ? c/12.92 : Math.pow((c+0.055)/1.055, 2.4);
+  return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b);
+}
+
+function _applyGridColor(bgHex) {
+  if (!bgHex || bgHex.length < 7) return;
+  const r = parseInt(bgHex.slice(1,3),16);
+  const g = parseInt(bgHex.slice(3,5),16);
+  const b = parseInt(bgHex.slice(5,7),16);
+  const target = _hexLuminance(bgHex) > 0.5 ? 0 : 255;
+  const mix = a => Math.round(a + (target - a) * GRID_CONTRAST);
+  const rgb = `${mix(r)},${mix(g)},${mix(b)}`;
+  const root = document.documentElement;
+  root.style.setProperty('--line',   `rgba(${rgb},0.18)`);
+  root.style.setProperty('--axis-x', `rgba(${rgb},0.28)`);
+  root.style.setProperty('--axis-y', `rgba(${rgb},0.28)`);
+  root.style.setProperty('--ink',    `rgb(${rgb})`);
+}
+
 // ── Shared WebGL canvas (one per page) ───────────────────────────────────────
 let _THREE = null, _renderer = null, _rafId = null, _tabHidden = false;
 const _registeredZones = [];
@@ -137,6 +163,10 @@ async function _setupZone(cfg) {
   // Apply background colour from preset immediately (before mesh loads)
   const bgColor = cur.bgColor || '#0A0A0A';
   z.element.style.background = bgColor;
+  _applyGridColor(bgColor);
+
+  // Track background colour changes from the running engine (bubbles up from root)
+  z.element.addEventListener('plyp-bg', ev => _applyGridColor(ev.detail));
 
   // Ensure shared canvas + renderer
   await _ensureRenderer();
@@ -258,7 +288,26 @@ async function _startEngine(z) {
       // Crossfade: engine fades in over 0.6 s, then stop preview for this zone
       z.element.style.transition = 'opacity 0.6s ease';
       z.element.style.opacity    = '1';
-      setTimeout(() => { z.ready = false; }, 700);
+      setTimeout(() => {
+        z.ready = false;
+        // Task 1: move grid inside zone's stacking context so it sits above the engine
+        // canvas (z-index:auto) but below status-bar (z-index:4) / console (z-index:20).
+        // .plyp has contain:layout which traps position:fixed children; use absolute instead
+        // (zone is 100vw × 100svh, so inset:0 gives the same viewport coverage).
+        const gridSvg = document.getElementById('scroll-field');
+        if (gridSvg) {
+          Object.assign(gridSvg.style, {
+            position:      'absolute',
+            inset:         '0',
+            width:         '100%',
+            height:        '100%',
+            zIndex:        '3',
+            pointerEvents: 'none',
+          });
+          z.element.appendChild(gridSvg);
+          drawField(gridSvg);
+        }
+      }, 700);
     },
   }).catch(e => {
     console.error('[scroll] PLY Player mount failed:', e);

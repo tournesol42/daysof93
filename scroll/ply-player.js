@@ -2081,7 +2081,10 @@ function applyPreset(p, { rebuildFilters = true, morphAudioOnly = false } = {}) 
     $('bg-swatch').style.background = bgColor;
     $('bg-col-label').textContent   = p.bgColorLabel || bgColor;
   }
-  if (bgColor !== prevBg) { if (morphAudioOnly) scene.background.set(bgColor); else scene.background = new THREE.Color(bgColor); }
+  if (bgColor !== prevBg) {
+    if (morphAudioOnly) scene.background.set(bgColor); else scene.background = new THREE.Color(bgColor);
+    root.dispatchEvent(new CustomEvent('plyp-bg', { detail: bgColor, bubbles: true }));
+  }
   if (meshColor !== prevMesh && currentObject && loadType !== 'splat') applyMaterial();
   if (meshColor !== prevMesh) applyWireframeColor();
   _ts.colors = performance.now() - _t0;
@@ -3180,6 +3183,7 @@ ralPopup.addEventListener('click', e => {
     $('bg-swatch').style.background = hex;
     $('bg-col-label').textContent = 'RAL ' + code;
     scene.background = new THREE.Color(hex);
+    root.dispatchEvent(new CustomEvent('plyp-bg', { detail: hex, bubbles: true }));
   }
   ralPopup.querySelectorAll('.ral-sw').forEach(s => s.classList.remove('selected'));
   sw.classList.add('selected');
