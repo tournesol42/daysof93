@@ -2,7 +2,7 @@
 .plyp { font-family: 'Space Mono', 'Courier New', monospace; font-size: 12px; color: #111; user-select: none; }
 .plyp { --sb-bg: #c9c9c9; --sb-w: 360px; }
 .plyp #plyp-viewer { display: flex; width: 100%; height: 100%; overflow: hidden; }
-.plyp #plyp-canvas-container { flex: 1; min-width: 0; height: 100%; position: relative; }
+.plyp #plyp-canvas-container { flex: 1; min-width: 0; height: 100%; position: relative; z-index: 2; }
 .plyp #plyp-canvas-container canvas { display: block; width: 100% !important; height: 100% !important; }
 .plyp #plyp-upload-area { position: absolute; top: 50%; left: 50%;
   transform: translate(-50%, -50%);
@@ -135,7 +135,7 @@
 @keyframes plyp-pulse { from { opacity: 0.4 } to { opacity: 1 } }
 
 /* ── [scroll port] zone frame ── */
-.plyp { position: relative; width: 100%; height: 100vh; height: 100svh; overflow: hidden; background: #0A0A0A; contain: layout paint; }
+.plyp { position: relative; width: 100%; height: 100vh; height: 100svh; overflow: hidden; background: transparent; contain: layout paint; }
 .plyp .plyp-loader { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); white-space: pre; text-align: center;
   font-size: 10px; letter-spacing: 0.2em; color: #777; text-transform: uppercase; pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 5; }
 .plyp .plyp-loader.show { opacity: 1; animation: plyp-pulse 0.8s ease-in-out infinite alternate; }

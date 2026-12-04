@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: scroll-v16-zone1-base-defaults -->
+<!-- build: scroll-v17-layers-bg-grid-mesh -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="/scroll/ply-player.css?v=16">
+<link rel="stylesheet" href="/scroll/ply-player.css?v=17">
 <!-- Preload preview renderer's Three.js (plain WebGL, no WebGPU, works on all iPhones) -->
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js" crossorigin>
 <style>
@@ -23,8 +23,6 @@
   --hair:   1px;
 }
 html, body { margin: 0; padding: 0; background: #0A0A0A; }
-/* Grid SVG — fixed, above preview canvas (z-index:1); moves inside .plyp after engine mounts */
-.field { position: fixed; inset: 0; z-index: 2; pointer-events: none; width: 100%; height: 100%; }
 /* Zone sizing */
 .scroll-zone { display: block; position: relative; width: 100%; height: 100vh; height: 100svh; }
 .scroll-placeholder { display: flex; align-items: center; justify-content: center;
@@ -50,12 +48,9 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
 </head>
 <body>
 
-<!-- z-index:0 — fixed grid SVG (drawn by preview-layer.js) -->
-<svg class="field" id="scroll-field" preserveAspectRatio="xMidYMid slice"></svg>
-
-<!-- z-index:1 — shared WebGL preview canvas (created by preview-layer.js, prepended to body) -->
-
-<!-- z-index:2 — zone element (set by preview-layer.js on tap, when engine fades in) -->
+<!-- z-index:1 (body) — per-zone grid SVG (created by preview-layer.js inside each zone element) -->
+<!-- z-index:2 (body) — shared WebGL preview canvas (created by preview-layer.js, prepended to body) -->
+<!-- z-index:2 (body) — zone element (set by preview-layer.js on tap, engine canvas at z-index:2 inside zone) -->
 <section class="scroll-zone" id="zone-ply-player" data-zone="ply-player"></section>
 
 <section class="scroll-zone scroll-placeholder" data-zone="placeholder">ZONE 2</section>
@@ -105,7 +100,7 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
 })();
 </script>
 <script type="module">
-import { initPreviewLayer } from '/scroll/preview-layer.js?v=16';
+import { initPreviewLayer } from '/scroll/preview-layer.js?v=17';
 const q = new URLSearchParams(location.search);
 initPreviewLayer([
   {

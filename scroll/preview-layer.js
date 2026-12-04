@@ -1,4 +1,4 @@
-// scroll/preview-layer.js  v13
+// scroll/preview-layer.js  v17
 // Base layer: perspective grid SVG + preview mesh renderer + base-layer console + keyboard shortcuts
 
 // @0.186/ (no .0) keeps the preview in its own importmap scope so LineMaterial.js
@@ -29,7 +29,6 @@ let _lastGridHex = null;
 // ── Grid state (from most-in-view zone) ───────────────────────────────────────
 let _gridScale     = 1;
 let _gridLineWidth = 1;
-let _gridSvg       = null;
 
 // ── Grid drawing ──────────────────────────────────────────────────────────────
 function _daySeed() {
@@ -148,7 +147,7 @@ async function _ensureRenderer() {
 
   const canvas = document.createElement('canvas');
   canvas.id = 'scroll-preview-canvas';
-  canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;';
+  canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:2;pointer-events:none;';
   document.body.prepend(canvas);
 
   _renderer = new _THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -163,6 +162,7 @@ async function _ensureRenderer() {
     for (const z of _registeredZones) {
       if (z.camera) { z.camera.aspect = window.innerWidth / window.innerHeight; z.camera.updateProjectionMatrix(); }
       if (z.lineMaterial) { z.lineMaterial.resolution.set(window.innerWidth, window.innerHeight); z.lineMaterial.needsUpdate = true; }
+      if (z.svg) drawField(z.svg);
     }
   });
   document.addEventListener('visibilitychange', () => { _tabHidden = document.hidden; if (!_tabHidden) _scheduleRaf(); });
@@ -229,7 +229,7 @@ function _applyGridFromZone(z) {
   if (!z) return;
   _gridScale     = z.baseSettings.gridScale     || 1;
   _gridLineWidth = z.baseSettings.gridLineWidth || 1;
-  if (_gridSvg) drawField(_gridSvg);
+  if (z.svg) drawField(z.svg);
   _applyGridColor(z.baseSettings.bgColor || '#0A0A0A');
 }
 
@@ -248,6 +248,11 @@ async function _setupZone(cfg) {
   const saved    = _lsLoad(zoneId);
   const settings = saved ? { ...baseDefaults, ...saved } : { ...baseDefaults };
 
+  const zoneSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  zoneSvg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+  zoneSvg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;';
+  cfg.element.appendChild(zoneSvg);
+
   const z = {
     element:       cfg.element,
     zoneId,
@@ -258,6 +263,7 @@ async function _setupZone(cfg) {
     forceWebGL:    cfg.forceWebGL,
     baseDefaults,
     baseSettings:  settings,
+    svg:           zoneSvg,
     scene:         null,
     camera:        null,
     pivotGroup:    null,
@@ -274,7 +280,11 @@ async function _setupZone(cfg) {
   // Apply bg immediately — synchronous, before any async that could fail
   z.element.style.background = settings.bgColor;
   _applyGridColor(settings.bgColor);
-  z.element.addEventListener('plyp-bg', ev => _applyGridColor(ev.detail));
+  drawField(zoneSvg);
+  z.element.addEventListener('plyp-bg', ev => {
+    z.element.style.background = ev.detail;
+    _applyGridColor(ev.detail);
+  });
 
   // Tap → engine and IntersectionObserver registered HERE so they work even if preview fails
   z.element.addEventListener('click', () => _startEngine(z), { once: true });
@@ -386,7 +396,7 @@ function _applySettings(z, patch) {
   if ((patch.gridScale !== undefined || patch.gridLineWidth !== undefined) && z === _mostInViewZone) {
     _gridScale     = z.baseSettings.gridScale     || 1;
     _gridLineWidth = z.baseSettings.gridLineWidth || 1;
-    if (_gridSvg) drawField(_gridSvg);
+    if (z.svg) drawField(z.svg);
   }
   if (!z.engineMounted) _scheduleRaf();
 }
@@ -627,7 +637,7 @@ async function _startEngine(z) {
 
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=16'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=17'));
   } catch (e) { console.error('[scroll] Failed to load PLY Player:', e); z.engineMounted = false; return; }
 
   Object.assign(z.element.style, { opacity: '0', transition: 'none', position: 'relative', zIndex: '2' });
@@ -642,16 +652,7 @@ async function _startEngine(z) {
     onReady() {
       z.element.style.transition = 'opacity 0.6s ease';
       z.element.style.opacity    = '1';
-      setTimeout(() => {
-        z.ready = false;
-        const gridSvg = document.getElementById('scroll-field');
-        if (gridSvg) {
-          Object.assign(gridSvg.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', zIndex: '3', pointerEvents: 'none' });
-          z.element.appendChild(gridSvg);
-          _gridSvg = gridSvg;
-          drawField(gridSvg);
-        }
-      }, 700);
+      setTimeout(() => { z.ready = false; }, 700);
     },
   }).catch(e => {
     console.error('[scroll] PLY Player mount failed:', e);
@@ -662,12 +663,6 @@ async function _startEngine(z) {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 export function initPreviewLayer(zones) {
-  const gridSvg = document.getElementById('scroll-field');
-  _gridSvg = gridSvg;
-  if (gridSvg) {
-    drawField(gridSvg);
-    window.addEventListener('resize', () => { if (_gridSvg) drawField(_gridSvg); });
-  }
   _buildConsole();
   _initKeyboard();
   zones.forEach(cfg => _setupZone(cfg));

@@ -733,17 +733,19 @@ const zone = {
 
 const container = $('canvas-container');
 
-const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: !!opts.forceWebGL });
+const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: !!opts.forceWebGL, alpha: true });
 const _isTouchPhone = window.matchMedia('(pointer: coarse)').matches;
 renderer.setPixelRatio(_isTouchPhone ? Math.min(window.devicePixelRatio, 2) : window.devicePixelRatio);
 renderer.setSize(container.clientWidth, container.clientHeight);
 container.appendChild(renderer.domElement);
 await renderer.init();
+if (typeof renderer.setClearAlpha === 'function') renderer.setClearAlpha(0);
 const backendName = renderer.backend && renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
 console.log('[PLY Player] renderer backend: ' + backendName);
 
 const scene  = new THREE.Scene();
-scene.background = new THREE.Color(0x0A0A0A);
+scene.background = null;
+root.style.background = bgColor;
 const camera = new THREE.PerspectiveCamera(45, container.clientWidth/container.clientHeight, 0.001, 10000);
 camera.position.set(0, 0, 3);
 
@@ -2082,7 +2084,7 @@ function applyPreset(p, { rebuildFilters = true, morphAudioOnly = false } = {}) 
     $('bg-col-label').textContent   = p.bgColorLabel || bgColor;
   }
   if (bgColor !== prevBg) {
-    if (morphAudioOnly) scene.background.set(bgColor); else scene.background = new THREE.Color(bgColor);
+    root.style.background = bgColor;
     root.dispatchEvent(new CustomEvent('plyp-bg', { detail: bgColor, bubbles: true }));
   }
   if (meshColor !== prevMesh && currentObject && loadType !== 'splat') applyMaterial();
@@ -3183,7 +3185,7 @@ ralPopup.addEventListener('click', e => {
     bgColor = hex;
     $('bg-swatch').style.background = hex;
     $('bg-col-label').textContent = 'RAL ' + code;
-    scene.background = new THREE.Color(hex);
+    root.style.background = hex;
     root.dispatchEvent(new CustomEvent('plyp-bg', { detail: hex, bubbles: true }));
   }
   ralPopup.querySelectorAll('.ral-sw').forEach(s => s.classList.remove('selected'));
