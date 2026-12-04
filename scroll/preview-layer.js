@@ -300,9 +300,8 @@ async function _setupZone(cfg) {
     } catch (e) { console.warn('[Preview] session fetch failed', e); }
 
     const cur = sessText ? (JSON.parse(sessText).current || {}) : {};
-
-    if (!saved || !saved.bgColor)   { settings.bgColor   = cur.bgColor   || baseDefaults.bgColor;   z.element.style.background = settings.bgColor; _applyGridColor(settings.bgColor); }
-    if (!saved || !saved.meshColor) { settings.meshColor = cur.meshColor || baseDefaults.meshColor; }
+    // bgColor and meshColor come from scroll.html config or localStorage only —
+    // session.json is authoritative for camera/wireframe params, not colour.
 
     await _ensureRenderer();
 
@@ -628,7 +627,7 @@ async function _startEngine(z) {
 
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=15'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=16'));
   } catch (e) { console.error('[scroll] Failed to load PLY Player:', e); z.engineMounted = false; return; }
 
   Object.assign(z.element.style, { opacity: '0', transition: 'none', position: 'relative', zIndex: '2' });
