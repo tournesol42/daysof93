@@ -7,6 +7,8 @@ const DRACO_PATH  = ADDONS_BASE + 'libs/draco/gltf/';
 // ── Preview rotation ──────────────────────────────────────────────────────────
 const PREVIEW_SPEED      = 0.12;   // rad/s — one full turn ≈ 52 s
 const PREVIEW_AXIS_DRIFT = 0.07;   // rad/s — how fast the rotation axis wanders
+const PREVIEW_SPEED_MIN  = 0.3;    // multiplier floor (breathing range)
+const PREVIEW_SPEED_MAX  = 1.8;    // multiplier ceiling
 
 // ── Grid visibility ───────────────────────────────────────────────────────────
 const GRID_LINE_OPACITY  = 0.36;   // base for grid/perspective/axis lines (was 0.18)
@@ -48,8 +50,38 @@ function drawField(svg) {
   svg.innerHTML = lines;
 }
 
-// ── Grid colour (follows background) ─────────────────────────────────────────
-const GRID_CONTRAST = 0.35;
+// ── Grid colour (complementary WCAG-contrast rule) ───────────────────────────
+const GRID_MIN_CONTRAST = 4.5;   // WCAG AA
+const GRID_GREY_SAT     = 0.15;  // below this bg saturation → neutral grid
+
+let _lastBgHex   = null;  // dedup: skip recompute when bg unchanged
+let _lastGridHex = null;  // dedup: skip CSS write when grid colour unchanged
+
+function _rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r,g,b), min = Math.min(r,g,b), l = (max+min)/2;
+  if (max === min) return [0, 0, l];
+  const d = max - min, s = l > 0.5 ? d/(2-max-min) : d/(max+min);
+  let h = max === r ? (g-b)/d + (g<b?6:0) : max === g ? (b-r)/d+2 : (r-g)/d+4;
+  return [h/6, s, l];
+}
+
+function _hslToHex(h, s, l) {
+  let r, g, b;
+  if (s === 0) { r = g = b = l; }
+  else {
+    const q = l<0.5 ? l*(1+s) : l+s-l*s, p = 2*l-q;
+    const hue2 = t => { if (t<0) t+=1; if (t>1) t-=1;
+      return t<1/6 ? p+(q-p)*6*t : t<1/2 ? q : t<2/3 ? p+(q-p)*(2/3-t)*6 : p; };
+    r = hue2(h+1/3); g = hue2(h); b = hue2(h-1/3);
+  }
+  return '#' + [r,g,b].map(x => Math.round(x*255).toString(16).padStart(2,'0')).join('');
+}
+
+function _wcag(l1, l2) {
+  const hi = Math.max(l1,l2), lo = Math.min(l1,l2);
+  return (hi+0.05)/(lo+0.05);
+}
 
 function _hexLuminance(hex) {
   const r = parseInt(hex.slice(1,3),16)/255;
@@ -61,17 +93,45 @@ function _hexLuminance(hex) {
 
 function _applyGridColor(bgHex) {
   if (!bgHex || bgHex.length < 7) return;
-  const r = parseInt(bgHex.slice(1,3),16);
-  const g = parseInt(bgHex.slice(3,5),16);
-  const b = parseInt(bgHex.slice(5,7),16);
-  const target = _hexLuminance(bgHex) > 0.5 ? 0 : 255;
-  const mix = a => Math.round(a + (target - a) * GRID_CONTRAST);
-  const rgb = `${mix(r)},${mix(g)},${mix(b)}`;
+  if (bgHex === _lastBgHex) return;
+  _lastBgHex = bgHex;
+
+  const rr = parseInt(bgHex.slice(1,3),16);
+  const gg = parseInt(bgHex.slice(3,5),16);
+  const bb = parseInt(bgHex.slice(5,7),16);
+  const bgLum = _hexLuminance(bgHex);
+  const [bgH, bgS, bgL] = _rgbToHsl(rr, gg, bb);
+
+  // Complementary hue; neutralise saturation for near-grey backgrounds
+  const gridH = (bgH + 0.5) % 1.0;
+  const gridS = bgS < GRID_GREY_SAT ? 0 : bgS;
+
+  // Dark bg → go light; light bg → go dark
+  const goLight = bgLum <= 0.18;
+  let gridHex = goLight ? '#ffffff' : '#000000';
+
+  // Walk HSL lightness from bgL toward the extreme; take first value ≥ GRID_MIN_CONTRAST
+  const step = 0.02;
+  if (goLight) {
+    for (let l = bgL; l <= 1.001; l += step) {
+      const c = _hslToHex(gridH, gridS, Math.min(1, l));
+      if (_wcag(bgLum, _hexLuminance(c)) >= GRID_MIN_CONTRAST) { gridHex = c; break; }
+    }
+  } else {
+    for (let l = bgL; l >= -0.001; l -= step) {
+      const c = _hslToHex(gridH, gridS, Math.max(0, l));
+      if (_wcag(bgLum, _hexLuminance(c)) >= GRID_MIN_CONTRAST) { gridHex = c; break; }
+    }
+  }
+
+  if (gridHex === _lastGridHex) return;
+  _lastGridHex = gridHex;
+
   const root = document.documentElement;
-  root.style.setProperty('--line',   `rgba(${rgb},0.18)`);
-  root.style.setProperty('--axis-x', `rgba(${rgb},0.28)`);
-  root.style.setProperty('--axis-y', `rgba(${rgb},0.28)`);
-  root.style.setProperty('--ink',    `rgb(${rgb})`);
+  root.style.setProperty('--line',   gridHex);
+  root.style.setProperty('--axis-x', gridHex);
+  root.style.setProperty('--axis-y', gridHex);
+  root.style.setProperty('--ink',    gridHex);
 }
 
 // ── Shared WebGL canvas (one per page) ───────────────────────────────────────
@@ -135,7 +195,10 @@ function _frame(now) {
       const len = Math.sqrt(ax*ax + ay*ay + az*az) || 1;
       if (!_qScratch) { _qScratch = new _THREE.Quaternion(); _vScratch = new _THREE.Vector3(); }
       _vScratch.set(ax/len, ay/len, az/len);
-      _qScratch.setFromAxisAngle(_vScratch, PREVIEW_SPEED * dt);
+      // Breathing speed: three sines with unrelated periods (7s, 13s, 23s) → [SPEED_MIN, SPEED_MAX]
+      const _sr = Math.sin(2*Math.PI*now/7000) + Math.sin(2*Math.PI*now/13000) + Math.sin(2*Math.PI*now/23000);
+      const _sm = PREVIEW_SPEED_MIN + (_sr + 3) / 6 * (PREVIEW_SPEED_MAX - PREVIEW_SPEED_MIN);
+      _qScratch.setFromAxisAngle(_vScratch, PREVIEW_SPEED * _sm * dt);
       z.pivotGroup.quaternion.premultiply(_qScratch);
     }
 
@@ -285,7 +348,7 @@ async function _startEngine(z) {
   // Dynamically import PLY Player (not loaded before tap)
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=9'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=10'));
   } catch (e) {
     console.error('[scroll] Failed to load PLY Player:', e);
     z.engineMounted = false;
