@@ -12,8 +12,8 @@ const PREVIEW_SPEED_MAX   = 3.5;   // multiplier ceiling (surge)
 const PREVIEW_SPEED_CURVE = 2.5;   // power curve bias — long slow stretches, occasional surges
 
 // ── Grid visibility ───────────────────────────────────────────────────────────
-const GRID_LINE_OPACITY  = 0.36;   // base for grid/perspective/axis lines (was 0.18)
-const GRID_CROSS_OPACITY = 1.0;    // circle + crosshair (was 0.55)
+const GRID_LINE_OPACITY  = 0.25;   // base for grid/perspective/axis lines (was 0.36)
+const GRID_CROSS_OPACITY = 0.70;   // circle + crosshair (was 1.0)
 
 // ── Grid (verbatim from index.html drawField) ─────────────────────────────────
 function _daySeed() {
@@ -349,7 +349,7 @@ async function _startEngine(z) {
   // Dynamically import PLY Player (not loaded before tap)
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=11'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=12'));
   } catch (e) {
     console.error('[scroll] Failed to load PLY Player:', e);
     z.engineMounted = false;
