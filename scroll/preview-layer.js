@@ -637,7 +637,7 @@ async function _startEngine(z) {
 
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=17'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=18'));
   } catch (e) { console.error('[scroll] Failed to load PLY Player:', e); z.engineMounted = false; return; }
 
   Object.assign(z.element.style, { opacity: '0', transition: 'none', position: 'relative', zIndex: '2' });

@@ -722,7 +722,10 @@ const TEMPLATE = `<div id="plyp-viewer">
  */
 export async function mountPlyPlayer(root, opts = {}) {
 root.classList.add('plyp');
-root.innerHTML = TEMPLATE;
+const _engineWrap = document.createElement('div');
+_engineWrap.style.cssText = 'position:absolute;inset:0;';
+_engineWrap.innerHTML = TEMPLATE;
+root.appendChild(_engineWrap);
 const $ = id => document.getElementById('plyp-' + id);
 const zone = {
   _active: false, _inView: true, _running: false, _renderQueued: false,
@@ -745,7 +748,6 @@ console.log('[PLY Player] renderer backend: ' + backendName);
 
 const scene  = new THREE.Scene();
 scene.background = null;
-root.style.background = bgColor;
 const camera = new THREE.PerspectiveCamera(45, container.clientWidth/container.clientHeight, 0.001, 10000);
 camera.position.set(0, 0, 3);
 
