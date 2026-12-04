@@ -5,10 +5,11 @@ const ADDONS_BASE = 'https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/';
 const DRACO_PATH  = ADDONS_BASE + 'libs/draco/gltf/';
 
 // ── Preview rotation ──────────────────────────────────────────────────────────
-const PREVIEW_SPEED      = 0.12;   // rad/s — one full turn ≈ 52 s
-const PREVIEW_AXIS_DRIFT = 0.07;   // rad/s — how fast the rotation axis wanders
-const PREVIEW_SPEED_MIN  = 0.3;    // multiplier floor (breathing range)
-const PREVIEW_SPEED_MAX  = 1.8;    // multiplier ceiling
+const PREVIEW_SPEED       = 0.15;  // rad/s base
+const PREVIEW_AXIS_DRIFT  = 0.07;  // rad/s — how fast the rotation axis wanders
+const PREVIEW_SPEED_MIN   = 0.1;   // multiplier floor
+const PREVIEW_SPEED_MAX   = 3.5;   // multiplier ceiling (surge)
+const PREVIEW_SPEED_CURVE = 2.5;   // power curve bias — long slow stretches, occasional surges
 
 // ── Grid visibility ───────────────────────────────────────────────────────────
 const GRID_LINE_OPACITY  = 0.36;   // base for grid/perspective/axis lines (was 0.18)
@@ -51,8 +52,10 @@ function drawField(svg) {
 }
 
 // ── Grid colour (complementary WCAG-contrast rule) ───────────────────────────
-const GRID_MIN_CONTRAST = 4.5;   // WCAG AA
-const GRID_GREY_SAT     = 0.15;  // below this bg saturation → neutral grid
+const GRID_MIN_CONTRAST = 4.5;   // WCAG AA safety floor
+const GRID_GREY_SAT     = 0.15;  // below this bg saturation → neutral (pure white/black)
+const GRID_L_LIGHT      = 0.92;  // HSL lightness for grid on dark bg
+const GRID_L_DARK       = 0.10;  // HSL lightness for grid on light bg
 
 let _lastBgHex   = null;  // dedup: skip recompute when bg unchanged
 let _lastGridHex = null;  // dedup: skip CSS write when grid colour unchanged
@@ -106,21 +109,18 @@ function _applyGridColor(bgHex) {
   const gridH = (bgH + 0.5) % 1.0;
   const gridS = bgS < GRID_GREY_SAT ? 0 : bgS;
 
-  // Dark bg → go light; light bg → go dark
+  // Dark bg → near-white extreme; light bg → near-black extreme
   const goLight = bgLum <= 0.18;
-  let gridHex = goLight ? '#ffffff' : '#000000';
+  let gridHex;
 
-  // Walk HSL lightness from bgL toward the extreme; take first value ≥ GRID_MIN_CONTRAST
-  const step = 0.02;
-  if (goLight) {
-    for (let l = bgL; l <= 1.001; l += step) {
-      const c = _hslToHex(gridH, gridS, Math.min(1, l));
-      if (_wcag(bgLum, _hexLuminance(c)) >= GRID_MIN_CONTRAST) { gridHex = c; break; }
-    }
+  if (gridS === 0) {
+    // Neutral bg: skip tinted grey, go straight to pure white/black for maximum contrast
+    gridHex = goLight ? '#ffffff' : '#000000';
   } else {
-    for (let l = bgL; l >= -0.001; l -= step) {
-      const c = _hslToHex(gridH, gridS, Math.max(0, l));
-      if (_wcag(bgLum, _hexLuminance(c)) >= GRID_MIN_CONTRAST) { gridHex = c; break; }
+    gridHex = _hslToHex(gridH, gridS, goLight ? GRID_L_LIGHT : GRID_L_DARK);
+    // Safety: if the complement extreme still fails WCAG AA, fall back to pure white/black
+    if (_wcag(bgLum, _hexLuminance(gridHex)) < GRID_MIN_CONTRAST) {
+      gridHex = goLight ? '#ffffff' : '#000000';
     }
   }
 
@@ -195,9 +195,10 @@ function _frame(now) {
       const len = Math.sqrt(ax*ax + ay*ay + az*az) || 1;
       if (!_qScratch) { _qScratch = new _THREE.Quaternion(); _vScratch = new _THREE.Vector3(); }
       _vScratch.set(ax/len, ay/len, az/len);
-      // Breathing speed: three sines with unrelated periods (7s, 13s, 23s) → [SPEED_MIN, SPEED_MAX]
+      // Speed surge: three sines (7s/13s/23s) → n in [0,1] → power curve → [SPEED_MIN, SPEED_MAX]
       const _sr = Math.sin(2*Math.PI*now/7000) + Math.sin(2*Math.PI*now/13000) + Math.sin(2*Math.PI*now/23000);
-      const _sm = PREVIEW_SPEED_MIN + (_sr + 3) / 6 * (PREVIEW_SPEED_MAX - PREVIEW_SPEED_MIN);
+      const _sn = Math.pow((_sr + 3) / 6, PREVIEW_SPEED_CURVE);
+      const _sm = PREVIEW_SPEED_MIN + _sn * (PREVIEW_SPEED_MAX - PREVIEW_SPEED_MIN);
       _qScratch.setFromAxisAngle(_vScratch, PREVIEW_SPEED * _sm * dt);
       z.pivotGroup.quaternion.premultiply(_qScratch);
     }
@@ -348,7 +349,7 @@ async function _startEngine(z) {
   // Dynamically import PLY Player (not loaded before tap)
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=10'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=11'));
   } catch (e) {
     console.error('[scroll] Failed to load PLY Player:', e);
     z.engineMounted = false;
