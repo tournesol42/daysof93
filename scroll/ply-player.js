@@ -2729,6 +2729,7 @@ const _onKey = e => {
   }
 };
 document.addEventListener('keydown', _onKey);
+document.addEventListener('plyp-toggle-console', () => { if (!zone.isInView()) return; setSidebar(!sidebarOpen); });
 
 $('mesh-swatch').addEventListener('click', e => { if (loadType==='splat') return; openRAL(e,'mesh'); });
 $('bg-swatch').addEventListener('click',   e => openRAL(e,'bg'));

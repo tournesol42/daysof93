@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: scroll-v12-grid-opacity-70 -->
+<!-- build: scroll-v13-base-console -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="/scroll/ply-player.css?v=12">
+<link rel="stylesheet" href="/scroll/ply-player.css?v=13">
 <!-- Preload preview renderer's Three.js (plain WebGL, no WebGPU, works on all iPhones) -->
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js" crossorigin>
 <style>
@@ -29,6 +29,8 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
 .scroll-zone { display: block; position: relative; width: 100%; height: 100vh; height: 100svh; }
 .scroll-placeholder { display: flex; align-items: center; justify-content: center;
   font: 10px 'Space Mono', monospace; letter-spacing: 0.3em; color: #444; border-top: 1px solid #222; }
+/* Z key opens engine console; hide the click tab so it doesn't show on the scroll page */
+.plyp #plyp-sb-tab { display: none; }
 </style>
 <script type="importmap">
 {
@@ -98,7 +100,7 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
 })();
 </script>
 <script type="module">
-import { initPreviewLayer } from '/scroll/preview-layer.js?v=12';
+import { initPreviewLayer } from '/scroll/preview-layer.js?v=13';
 const q = new URLSearchParams(location.search);
 initPreviewLayer([
   {
@@ -108,6 +110,13 @@ initPreviewLayer([
     previewUrl:   window.DO93_SCROLL.PREVIEW_URL,
     startDensity: 100,
     forceWebGL:   q.get('webgl') === '1',
+    baseLayer: {
+      meshColor:     '#8A9597',
+      bgColor:       '#0A0A0A',
+      meshLineWidth: 1,
+      gridScale:     1,
+      gridLineWidth: 1,
+    },
   },
 ]);
 </script>

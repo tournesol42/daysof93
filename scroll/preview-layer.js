@@ -1,21 +1,35 @@
-// scroll/preview-layer.js
-// Base layer: perspective grid SVG + preview mesh renderer + engine-on-tap
+// scroll/preview-layer.js  v13
+// Base layer: perspective grid SVG + preview mesh renderer + base-layer console + keyboard shortcuts
 
 const ADDONS_BASE = 'https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/';
 const DRACO_PATH  = ADDONS_BASE + 'libs/draco/gltf/';
 
 // ── Preview rotation ──────────────────────────────────────────────────────────
-const PREVIEW_SPEED       = 0.15;  // rad/s base
-const PREVIEW_AXIS_DRIFT  = 0.07;  // rad/s — how fast the rotation axis wanders
-const PREVIEW_SPEED_MIN   = 0.1;   // multiplier floor
-const PREVIEW_SPEED_MAX   = 3.5;   // multiplier ceiling (surge)
-const PREVIEW_SPEED_CURVE = 2.5;   // power curve bias — long slow stretches, occasional surges
+const PREVIEW_SPEED       = 0.15;
+const PREVIEW_AXIS_DRIFT  = 0.07;
+const PREVIEW_SPEED_MIN   = 0.1;
+const PREVIEW_SPEED_MAX   = 3.5;
+const PREVIEW_SPEED_CURVE = 2.5;
 
 // ── Grid visibility ───────────────────────────────────────────────────────────
-const GRID_LINE_OPACITY  = 0.25;   // base for grid/perspective/axis lines (was 0.36)
-const GRID_CROSS_OPACITY = 0.70;   // circle + crosshair (was 1.0)
+const GRID_LINE_OPACITY  = 0.25;
+const GRID_CROSS_OPACITY = 0.70;
 
-// ── Grid (verbatim from index.html drawField) ─────────────────────────────────
+// ── Grid colour (complementary WCAG-contrast rule) ───────────────────────────
+const GRID_MIN_CONTRAST = 4.5;
+const GRID_GREY_SAT     = 0.15;
+const GRID_L_LIGHT      = 0.92;
+const GRID_L_DARK       = 0.10;
+
+let _lastBgHex   = null;
+let _lastGridHex = null;
+
+// ── Grid state (from most-in-view zone) ───────────────────────────────────────
+let _gridScale     = 1;
+let _gridLineWidth = 1;
+let _gridSvg       = null;
+
+// ── Grid drawing ──────────────────────────────────────────────────────────────
 function _daySeed() {
   const d = new Date();
   return d.getFullYear() * 1000 + Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
@@ -24,21 +38,23 @@ function _seededRand(seed) { const x = Math.sin(seed) * 10000; return x - Math.f
 const _SEED = _daySeed();
 
 function drawField(svg) {
+  document.documentElement.style.setProperty('--hair', _gridLineWidth + 'px');
   const w = window.innerWidth, h = window.innerHeight;
   svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
-  const camX   = (_seededRand(_SEED + 1) - 0.5) * 40;
+  const camX    = (_seededRand(_SEED + 1) - 0.5) * 40;
   const camTilt = (_seededRand(_SEED + 2) - 0.5) * 0.02;
   const vpX = w * 0.5 + camX, vpY = h * 0.62;
   let lines = '';
-  // All line opacities scale proportionally from GRID_LINE_OPACITY (reference = 0.18 baseline).
   const _lScale = GRID_LINE_OPACITY / 0.18;
-  for (let i = 0; i <= 18; i++) {
-    const t = i / 18, y = vpY + Math.pow(t, 1.8) * (h - vpY);
+  const nH = Math.max(2, Math.round(18 / _gridScale));
+  const nV = Math.max(2, Math.round(16 / _gridScale));
+  for (let i = 0; i <= nH; i++) {
+    const t = i / nH, y = vpY + Math.pow(t, 1.8) * (h - vpY);
     const op = Math.min(1, 0.34 * _lScale * (1 - t * 0.65)).toFixed(3);
     lines += '<line x1="0" y1="' + y + '" x2="' + w + '" y2="' + y + '" stroke="var(--line)" stroke-width="var(--hair)" opacity="' + op + '"/>';
   }
-  for (let i = 0; i <= 16; i++) {
-    const x = (i / 16) * w;
+  for (let i = 0; i <= nV; i++) {
+    const x = (i / nV) * w;
     lines += '<line x1="' + x + '" y1="' + h + '" x2="' + (vpX + (x - vpX) * 0.12) + '" y2="' + vpY + '" stroke="var(--line)" stroke-width="var(--hair)" opacity="' + GRID_LINE_OPACITY + '"/>';
   }
   const ay = Math.sin(camTilt);
@@ -51,15 +67,7 @@ function drawField(svg) {
   svg.innerHTML = lines;
 }
 
-// ── Grid colour (complementary WCAG-contrast rule) ───────────────────────────
-const GRID_MIN_CONTRAST = 4.5;   // WCAG AA safety floor
-const GRID_GREY_SAT     = 0.15;  // below this bg saturation → neutral (pure white/black)
-const GRID_L_LIGHT      = 0.92;  // HSL lightness for grid on dark bg
-const GRID_L_DARK       = 0.10;  // HSL lightness for grid on light bg
-
-let _lastBgHex   = null;  // dedup: skip recompute when bg unchanged
-let _lastGridHex = null;  // dedup: skip CSS write when grid colour unchanged
-
+// ── Grid colour helpers ───────────────────────────────────────────────────────
 function _rgbToHsl(r, g, b) {
   r /= 255; g /= 255; b /= 255;
   const max = Math.max(r,g,b), min = Math.min(r,g,b), l = (max+min)/2;
@@ -81,10 +89,7 @@ function _hslToHex(h, s, l) {
   return '#' + [r,g,b].map(x => Math.round(x*255).toString(16).padStart(2,'0')).join('');
 }
 
-function _wcag(l1, l2) {
-  const hi = Math.max(l1,l2), lo = Math.min(l1,l2);
-  return (hi+0.05)/(lo+0.05);
-}
+function _wcag(l1, l2) { const hi = Math.max(l1,l2), lo = Math.min(l1,l2); return (hi+0.05)/(lo+0.05); }
 
 function _hexLuminance(hex) {
   const r = parseInt(hex.slice(1,3),16)/255;
@@ -98,35 +103,23 @@ function _applyGridColor(bgHex) {
   if (!bgHex || bgHex.length < 7) return;
   if (bgHex === _lastBgHex) return;
   _lastBgHex = bgHex;
-
   const rr = parseInt(bgHex.slice(1,3),16);
   const gg = parseInt(bgHex.slice(3,5),16);
   const bb = parseInt(bgHex.slice(5,7),16);
   const bgLum = _hexLuminance(bgHex);
-  const [bgH, bgS, bgL] = _rgbToHsl(rr, gg, bb);
-
-  // Complementary hue; neutralise saturation for near-grey backgrounds
+  const [bgH, bgS] = _rgbToHsl(rr, gg, bb);
   const gridH = (bgH + 0.5) % 1.0;
   const gridS = bgS < GRID_GREY_SAT ? 0 : bgS;
-
-  // Dark bg → near-white extreme; light bg → near-black extreme
   const goLight = bgLum <= 0.18;
   let gridHex;
-
   if (gridS === 0) {
-    // Neutral bg: skip tinted grey, go straight to pure white/black for maximum contrast
     gridHex = goLight ? '#ffffff' : '#000000';
   } else {
     gridHex = _hslToHex(gridH, gridS, goLight ? GRID_L_LIGHT : GRID_L_DARK);
-    // Safety: if the complement extreme still fails WCAG AA, fall back to pure white/black
-    if (_wcag(bgLum, _hexLuminance(gridHex)) < GRID_MIN_CONTRAST) {
-      gridHex = goLight ? '#ffffff' : '#000000';
-    }
+    if (_wcag(bgLum, _hexLuminance(gridHex)) < GRID_MIN_CONTRAST) gridHex = goLight ? '#ffffff' : '#000000';
   }
-
   if (gridHex === _lastGridHex) return;
   _lastGridHex = gridHex;
-
   const root = document.documentElement;
   root.style.setProperty('--line',   gridHex);
   root.style.setProperty('--axis-x', gridHex);
@@ -136,12 +129,20 @@ function _applyGridColor(bgHex) {
 
 // ── Shared WebGL canvas (one per page) ───────────────────────────────────────
 let _THREE = null, _renderer = null, _rafId = null, _tabHidden = false;
-let _qScratch = null, _vScratch = null; // reused each frame, allocated after _THREE loads
+let _LineSegments2 = null, _LineSegmentsGeometry = null, _LineMaterial = null;
+let _qScratch = null, _vScratch = null;
 const _registeredZones = [];
+let _mostInViewZone = null;
 
 async function _ensureRenderer() {
   if (_renderer) return;
   _THREE = await import('https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js');
+
+  [{ LineSegments2: _LineSegments2 }, { LineSegmentsGeometry: _LineSegmentsGeometry }, { LineMaterial: _LineMaterial }] = await Promise.all([
+    import(ADDONS_BASE + 'lines/LineSegments2.js'),
+    import(ADDONS_BASE + 'lines/LineSegmentsGeometry.js'),
+    import(ADDONS_BASE + 'lines/LineMaterial.js'),
+  ]);
 
   const canvas = document.createElement('canvas');
   canvas.id = 'scroll-preview-canvas';
@@ -158,16 +159,11 @@ async function _ensureRenderer() {
   window.addEventListener('resize', () => {
     _renderer.setSize(window.innerWidth, window.innerHeight);
     for (const z of _registeredZones) {
-      if (z.camera) {
-        z.camera.aspect = window.innerWidth / window.innerHeight;
-        z.camera.updateProjectionMatrix();
-      }
+      if (z.camera) { z.camera.aspect = window.innerWidth / window.innerHeight; z.camera.updateProjectionMatrix(); }
+      if (z.lineMaterial) { z.lineMaterial.resolution.set(window.innerWidth, window.innerHeight); z.lineMaterial.needsUpdate = true; }
     }
   });
-  document.addEventListener('visibilitychange', () => {
-    _tabHidden = document.hidden;
-    if (!_tabHidden) _scheduleRaf();
-  });
+  document.addEventListener('visibilitychange', () => { _tabHidden = document.hidden; if (!_tabHidden) _scheduleRaf(); });
 }
 
 function _scheduleRaf() {
@@ -188,14 +184,12 @@ function _frame(now) {
     if (!z.ready || z.engineMounted || !z.inView) continue;
     needsMore = true;
     if (z.pivotGroup) {
-      // Drifting-axis tumble: three slow sines with different periods normalised to a unit axis
       z.axisTime += dt * PREVIEW_AXIS_DRIFT;
       const at = z.axisTime;
       const ax = Math.sin(at * 0.7), ay = Math.sin(at * 1.0 + 1.2), az = Math.sin(at * 0.4 + 2.5);
       const len = Math.sqrt(ax*ax + ay*ay + az*az) || 1;
       if (!_qScratch) { _qScratch = new _THREE.Quaternion(); _vScratch = new _THREE.Vector3(); }
       _vScratch.set(ax/len, ay/len, az/len);
-      // Speed surge: three sines (7s/13s/23s) → n in [0,1] → power curve → [SPEED_MIN, SPEED_MAX]
       const _sr = Math.sin(2*Math.PI*now/7000) + Math.sin(2*Math.PI*now/13000) + Math.sin(2*Math.PI*now/23000);
       const _sn = Math.pow((_sr + 3) / 6, PREVIEW_SPEED_CURVE);
       const _sm = PREVIEW_SPEED_MIN + _sn * (PREVIEW_SPEED_MAX - PREVIEW_SPEED_MIN);
@@ -213,26 +207,73 @@ function _frame(now) {
   if (needsMore) _scheduleRaf();
 }
 
+// ── LocalStorage helpers ──────────────────────────────────────────────────────
+const _lsKey = id => 'do93.scroll.base.' + id;
+function _lsSave(id, s) { try { localStorage.setItem(_lsKey(id), JSON.stringify(s)); } catch (_) {} }
+function _lsLoad(id) { try { const v = localStorage.getItem(_lsKey(id)); return v ? JSON.parse(v) : null; } catch (_) { return null; } }
+
+// ── Most-in-view tracking ─────────────────────────────────────────────────────
+function _updateMostInView() {
+  let best = null, bestR = -1;
+  for (const z of _registeredZones) { if (z.inViewRatio > bestR) { bestR = z.inViewRatio; best = z; } }
+  if (best !== _mostInViewZone) {
+    _mostInViewZone = best;
+    _applyGridFromZone(best);
+    _updateConsoleZone(best);
+  }
+}
+
+function _applyGridFromZone(z) {
+  if (!z) return;
+  _gridScale     = z.baseSettings.gridScale     || 1;
+  _gridLineWidth = z.baseSettings.gridLineWidth || 1;
+  if (_gridSvg) drawField(_gridSvg);
+  _applyGridColor(z.baseSettings.bgColor || '#0A0A0A');
+}
+
 // ── Zone setup ────────────────────────────────────────────────────────────────
 async function _setupZone(cfg) {
+  const zoneId = cfg.element.dataset.zone || cfg.element.id || 'zone-0';
+  const bl = cfg.baseLayer || {};
+  const baseDefaults = {
+    meshColor:     bl.meshColor     != null ? bl.meshColor     : '#8A9597',
+    bgColor:       bl.bgColor       != null ? bl.bgColor       : '#0A0A0A',
+    meshLineWidth: bl.meshLineWidth != null ? bl.meshLineWidth : 1,
+    gridScale:     bl.gridScale     != null ? bl.gridScale     : 1,
+    gridLineWidth: bl.gridLineWidth != null ? bl.gridLineWidth : 1,
+  };
+
+  const saved    = _lsLoad(zoneId);
+  const settings = saved ? { ...baseDefaults, ...saved } : { ...baseDefaults };
+
   const z = {
     element:       cfg.element,
+    zoneId,
     sessionUrl:    cfg.sessionUrl,
     previewUrl:    cfg.previewUrl,
     meshUrl:       cfg.meshUrl,
     startDensity:  cfg.startDensity,
     forceWebGL:    cfg.forceWebGL,
+    baseDefaults,
+    baseSettings:  settings,
     scene:         null,
     camera:        null,
     pivotGroup:    null,
+    fillMaterial:  null,
+    lineMaterial:  null,
     axisTime:      0,
+    inView:        false,
+    inViewRatio:   0,
     ready:         false,
     engineMounted: false,
-    inView:        false,
   };
   _registeredZones.push(z);
 
-  // Fetch session.json — store in DO93_SCROLL.prefetch so engine can reuse the download
+  // Apply bg from settings right away
+  z.element.style.background = settings.bgColor;
+  _applyGridColor(settings.bgColor);
+
+  // Fetch session.json — also used by engine
   const S = window.DO93_SCROLL || {};
   if (S.xhr && S.prefetch && !S.prefetch[z.sessionUrl]) {
     S.prefetch[z.sessionUrl] = S.xhr(z.sessionUrl, 'text');
@@ -247,26 +288,22 @@ async function _setupZone(cfg) {
 
   const cur = sessText ? (JSON.parse(sessText).current || {}) : {};
 
-  // Apply background colour from preset immediately (before mesh loads)
-  const bgColor = cur.bgColor || '#0A0A0A';
-  z.element.style.background = bgColor;
-  _applyGridColor(bgColor);
+  // Session values fill in if no localStorage override exists
+  if (!saved || !saved.bgColor)   { settings.bgColor   = cur.bgColor   || baseDefaults.bgColor;   z.element.style.background = settings.bgColor; _applyGridColor(settings.bgColor); }
+  if (!saved || !saved.meshColor) { settings.meshColor = cur.meshColor || baseDefaults.meshColor; }
 
-  // Track background colour changes from the running engine (bubbles up from root)
+  // Engine bg changes update the grid colour (but do NOT overwrite base settings)
   z.element.addEventListener('plyp-bg', ev => _applyGridColor(ev.detail));
 
-  // Ensure shared canvas + renderer
   await _ensureRenderer();
 
-  // Build scene (no scene.background — canvas is transparent; zone element carries the bg colour)
   z.scene  = new _THREE.Scene();
   z.camera = new _THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 1000);
-  if (Array.isArray(cur.camPos)    && cur.camPos.length    === 3) z.camera.position.fromArray(cur.camPos);
-  else                                                             z.camera.position.set(0, 0, 3);
+  if (Array.isArray(cur.camPos) && cur.camPos.length === 3) z.camera.position.fromArray(cur.camPos);
+  else z.camera.position.set(0, 0, 3);
   const tgt = Array.isArray(cur.camTarget) && cur.camTarget.length === 3 ? cur.camTarget : [0, 0, 0];
   z.camera.lookAt(...tgt);
 
-  // Load preview GLB
   const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([
     import(ADDONS_BASE + 'loaders/GLTFLoader.js'),
     import(ADDONS_BASE + 'loaders/DRACOLoader.js'),
@@ -276,14 +313,16 @@ async function _setupZone(cfg) {
   const loader = new GLTFLoader();
   loader.setDRACOLoader(dracoLoader);
 
-  const meshColor     = cur.meshColor    || '#8A9597';
-  const wireframeMode = !!cur.wireframeMode;
   const wireframeOnly = !!cur.wireframeOnly;
-  const wfQuadMode    = cur.wfQuadMode !== false;  // default true = EdgesGeometry
+  const wfQuadMode    = cur.wfQuadMode !== false;
 
   loader.load(z.previewUrl, gltf => {
     gltf.scene.updateMatrixWorld(true);
     const pivotGroup = new _THREE.Group();
+
+    z.fillMaterial = new _THREE.MeshBasicMaterial({ color: new _THREE.Color(settings.meshColor) });
+    z.lineMaterial = new _LineMaterial({ color: settings.meshColor, linewidth: settings.meshLineWidth });
+    z.lineMaterial.resolution.set(window.innerWidth, window.innerHeight);
 
     gltf.scene.traverse(c => {
       if (!c.isMesh) return;
@@ -292,19 +331,16 @@ async function _setupZone(cfg) {
       if (!geo.attributes.normal) geo.computeVertexNormals();
 
       if (!wireframeOnly) {
-        pivotGroup.add(new _THREE.Mesh(geo,
-          new _THREE.MeshBasicMaterial({ color: new _THREE.Color(meshColor) })));
+        pivotGroup.add(new _THREE.Mesh(geo, z.fillMaterial));
       }
-      if (wireframeMode) {
-        const wfGeo = wfQuadMode
-          ? new _THREE.EdgesGeometry(geo, 1)
-          : new _THREE.WireframeGeometry(geo);
-        pivotGroup.add(new _THREE.LineSegments(wfGeo,
-          new _THREE.LineBasicMaterial({ color: new _THREE.Color(meshColor) })));
-      }
+      // Always add fat edges (thickness controlled by meshLineWidth)
+      const edgesGeo = wfQuadMode ? new _THREE.EdgesGeometry(geo, 1) : new _THREE.EdgesGeometry(geo);
+      const lsGeo = new _LineSegmentsGeometry();
+      lsGeo.fromEdgesGeometry(edgesGeo);
+      edgesGeo.dispose();
+      pivotGroup.add(new _LineSegments2(lsGeo, z.lineMaterial));
     });
 
-    // Centre same as loadGLB in ply-player.js
     const box = new _THREE.Box3().setFromObject(pivotGroup);
     const ctr = new _THREE.Vector3();
     box.getCenter(ctr);
@@ -314,23 +350,270 @@ async function _setupZone(cfg) {
     z.pivotGroup = pivotGroup;
     z.ready = true;
 
-    // Preview visible — start engine asset prefetch (mesh + audio)
     if (S.startPrefetch) S.startPrefetch();
-
     _scheduleRaf();
   }, undefined, err => console.error('[Preview] GLB load error:', err));
 
-  // IntersectionObserver: only render in-view zones
+  // IntersectionObserver: 11 thresholds for most-in-view tracking
+  const thresholds = Array.from({ length: 11 }, (_, i) => i / 10);
   const io = new IntersectionObserver(entries => {
-    for (const en of entries) {
-      z.inView = en.isIntersecting;
-      if (z.inView) _scheduleRaf();
-    }
-  }, { threshold: 0 });
+    for (const en of entries) { z.inView = en.isIntersecting; z.inViewRatio = en.intersectionRatio; if (z.inView) _scheduleRaf(); }
+    _updateMostInView();
+  }, { threshold: thresholds });
   io.observe(z.element);
 
-  // Tap = first click (a scroll doesn't fire 'click')
-  z.element.addEventListener('click', ev => _startEngine(z), { once: true });
+  z.element.addEventListener('click', () => _startEngine(z), { once: true });
+}
+
+// ── Apply settings to a zone (live update + localStorage) ────────────────────
+function _applySettings(z, patch) {
+  Object.assign(z.baseSettings, patch);
+  _lsSave(z.zoneId, z.baseSettings);
+
+  if (patch.meshColor !== undefined) {
+    if (z.fillMaterial) z.fillMaterial.color.set(patch.meshColor);
+    if (z.lineMaterial) { z.lineMaterial.color.set(patch.meshColor); z.lineMaterial.needsUpdate = true; }
+  }
+  if (patch.meshLineWidth !== undefined && z.lineMaterial) {
+    z.lineMaterial.linewidth = patch.meshLineWidth;
+    z.lineMaterial.needsUpdate = true;
+  }
+  if (patch.bgColor !== undefined) {
+    z.element.style.background = patch.bgColor;
+    _lastBgHex = null; // force grid colour recompute
+    _applyGridColor(patch.bgColor);
+  }
+  if ((patch.gridScale !== undefined || patch.gridLineWidth !== undefined) && z === _mostInViewZone) {
+    _gridScale     = z.baseSettings.gridScale     || 1;
+    _gridLineWidth = z.baseSettings.gridLineWidth || 1;
+    if (_gridSvg) drawField(_gridSvg);
+  }
+  if (!z.engineMounted) _scheduleRaf();
+}
+
+// ── Base-layer console ────────────────────────────────────────────────────────
+let _consoleEl   = null;
+let _consoleZone = null;
+let _consoleOpen = false;
+const _$ = id => document.getElementById(id);
+
+function _buildConsole() {
+  const style = document.createElement('style');
+  style.textContent = `
+#sbl-console {
+  position: fixed; top: 0; left: 0; bottom: 0; width: 300px;
+  background: #c9c9c9; border-right: 1px solid #999;
+  font-family: 'Space Mono','Courier New',monospace; font-size: 12px; color: #111;
+  z-index: 30; display: flex; flex-direction: column;
+  transform: translateX(-100%); transition: transform 0.2s ease;
+  overflow: hidden; user-select: none;
+}
+#sbl-console.sbl-open { transform: translateX(0); }
+#sbl-hdr { padding: 12px 16px; border-bottom: 1px solid #999; font-size: 9px;
+  font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase; color: #444; }
+#sbl-hdr span { color: #111; }
+#sbl-body { flex: 1; overflow-y: auto; padding: 16px;
+  display: flex; flex-direction: column; gap: 20px; }
+#sbl-body::-webkit-scrollbar { width: 4px; }
+#sbl-body::-webkit-scrollbar-track { background: #bbb; }
+#sbl-body::-webkit-scrollbar-thumb { background: #666; }
+.sbl-sec { display: flex; flex-direction: column; gap: 10px; }
+.sbl-sec-hdr { font-size: 11px; font-weight: 700; letter-spacing: 0.18em; color: #444;
+  text-transform: uppercase; padding-bottom: 5px; border-bottom: 1px solid #aaa; }
+.sbl-row { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.sbl-lbl { font-size: 11px; letter-spacing: 0.1em; color: #555; text-transform: uppercase;
+  min-width: 86px; flex-shrink: 0; }
+.sbl-ctrl { flex: 1; display: flex; align-items: center; gap: 7px; min-width: 0; }
+.sbl-val { font-size: 12px; font-weight: 700; color: #111; min-width: 36px; text-align: right; flex-shrink: 0; }
+.sbl-swatch { width: 20px; height: 20px; border: 1px solid #888; cursor: pointer; flex-shrink: 0; }
+.sbl-swatch:hover { border-color: #333; }
+.sbl-hex { font-family: inherit; font-size: 11px; background: #bbb; color: #222;
+  border: 1px solid #888; padding: 2px 5px; width: 72px; flex-shrink: 0; }
+.sbl-picker { opacity: 0; width: 1px; height: 1px; border: none; padding: 0; cursor: pointer; }
+#sbl-body input[type=range] { -webkit-appearance: none; flex: 1; height: 2px; min-width: 0;
+  background: #888; outline: none; cursor: pointer; }
+#sbl-body input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 8px; height: 18px;
+  background: #333; border-radius: 0; }
+#sbl-body input[type=range]::-webkit-slider-thumb:hover { background: #000; }
+.sbl-actions { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.sbl-actions button { font-family: inherit; font-size: 10px; font-weight: 700;
+  letter-spacing: 0.18em; text-transform: uppercase; background: none;
+  border: 1px solid #888; color: #555; padding: 7px 10px; cursor: pointer; width: 100%; }
+.sbl-actions button:hover { border-color: #333; color: #111; }
+  `;
+  document.head.appendChild(style);
+
+  _consoleEl = document.createElement('div');
+  _consoleEl.id = 'sbl-console';
+  _consoleEl.innerHTML = `
+<div id="sbl-hdr">BASE LAYER — <span id="sbl-zone-name">—</span></div>
+<div id="sbl-body">
+  <div class="sbl-sec">
+    <div class="sbl-sec-hdr">Mesh</div>
+    <div class="sbl-row">
+      <div class="sbl-lbl">Colour</div>
+      <div class="sbl-ctrl">
+        <div class="sbl-swatch" id="sbl-mesh-sw"></div>
+        <input class="sbl-hex" id="sbl-mesh-hex" type="text" maxlength="7" spellcheck="false">
+        <input class="sbl-picker" id="sbl-mesh-pick" type="color">
+      </div>
+    </div>
+    <div class="sbl-row">
+      <div class="sbl-lbl">Line px</div>
+      <div class="sbl-ctrl">
+        <input id="sbl-mlw-sl" type="range" min="0.5" max="6" step="0.1">
+        <div class="sbl-val" id="sbl-mlw-val"></div>
+      </div>
+    </div>
+  </div>
+  <div class="sbl-sec">
+    <div class="sbl-sec-hdr">Background</div>
+    <div class="sbl-row">
+      <div class="sbl-lbl">Colour</div>
+      <div class="sbl-ctrl">
+        <div class="sbl-swatch" id="sbl-bg-sw"></div>
+        <input class="sbl-hex" id="sbl-bg-hex" type="text" maxlength="7" spellcheck="false">
+        <input class="sbl-picker" id="sbl-bg-pick" type="color">
+      </div>
+    </div>
+  </div>
+  <div class="sbl-sec">
+    <div class="sbl-sec-hdr">Grid</div>
+    <div class="sbl-row">
+      <div class="sbl-lbl">Scale</div>
+      <div class="sbl-ctrl">
+        <input id="sbl-gs-sl" type="range" min="0.25" max="4" step="0.05">
+        <div class="sbl-val" id="sbl-gs-val"></div>
+      </div>
+    </div>
+    <div class="sbl-row">
+      <div class="sbl-lbl">Line px</div>
+      <div class="sbl-ctrl">
+        <input id="sbl-glw-sl" type="range" min="0.5" max="3" step="0.1">
+        <div class="sbl-val" id="sbl-glw-val"></div>
+      </div>
+    </div>
+  </div>
+  <div class="sbl-actions">
+    <button id="sbl-reset">↺  Reset to defaults</button>
+    <button id="sbl-export">Export JSON</button>
+    <button id="sbl-export-all">Export All Zones</button>
+    <button id="sbl-import-btn">Import JSON</button>
+    <input id="sbl-import-file" type="file" accept=".json" style="display:none">
+  </div>
+</div>
+  `;
+  document.body.appendChild(_consoleEl);
+  _bindConsole();
+}
+
+function _bindConsole() {
+  function setupColour(swId, hexId, pickId, key) {
+    const sw = _$(swId), hex = _$(hexId), pick = _$(pickId);
+    sw.addEventListener('click', () => pick.click());
+    pick.addEventListener('input', () => {
+      const v = pick.value; sw.style.background = v; hex.value = v;
+      if (_consoleZone) _applySettings(_consoleZone, { [key]: v });
+    });
+    hex.addEventListener('change', () => {
+      const v = hex.value.trim();
+      if (!/^#[0-9a-fA-F]{6}$/.test(v)) return;
+      sw.style.background = v; pick.value = v;
+      if (_consoleZone) _applySettings(_consoleZone, { [key]: v });
+    });
+  }
+  setupColour('sbl-mesh-sw', 'sbl-mesh-hex', 'sbl-mesh-pick', 'meshColor');
+  setupColour('sbl-bg-sw',   'sbl-bg-hex',   'sbl-bg-pick',   'bgColor');
+
+  function setupSlider(slId, valId, key, fmt) {
+    const sl = _$(slId), val = _$(valId);
+    sl.addEventListener('input', () => {
+      const v = parseFloat(sl.value); val.textContent = fmt(v);
+      if (_consoleZone) _applySettings(_consoleZone, { [key]: v });
+    });
+  }
+  setupSlider('sbl-mlw-sl',  'sbl-mlw-val',  'meshLineWidth', v => v.toFixed(1));
+  setupSlider('sbl-gs-sl',   'sbl-gs-val',   'gridScale',     v => v.toFixed(2));
+  setupSlider('sbl-glw-sl',  'sbl-glw-val',  'gridLineWidth', v => v.toFixed(1));
+
+  _$('sbl-reset').addEventListener('click', () => {
+    if (!_consoleZone) return;
+    const d = { ..._consoleZone.baseDefaults };
+    _consoleZone.baseSettings = { ...d };
+    try { localStorage.removeItem(_lsKey(_consoleZone.zoneId)); } catch (_) {}
+    _applySettings(_consoleZone, d);
+    _updateConsoleZone(_consoleZone);
+  });
+
+  _$('sbl-export').addEventListener('click', () => {
+    if (!_consoleZone) return;
+    _dlJSON('scroll-base-' + _consoleZone.zoneId + '.json',
+      { zone: _consoleZone.zoneId, savedAt: new Date().toISOString(), ..._consoleZone.baseSettings });
+  });
+  _$('sbl-export-all').addEventListener('click', () => {
+    const data = { savedAt: new Date().toISOString(), zones: {} };
+    for (const z of _registeredZones) data.zones[z.zoneId] = { ...z.baseSettings };
+    _dlJSON('scroll-base-all.json', data);
+  });
+
+  _$('sbl-import-btn').addEventListener('click', () => _$('sbl-import-file').click());
+  _$('sbl-import-file').addEventListener('change', e => {
+    const file = e.target.files[0]; if (!file) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const data = JSON.parse(ev.target.result);
+        if (data.zone) {
+          const z = _registeredZones.find(z => z.zoneId === data.zone);
+          if (z) { _applySettings(z, data); if (z === _consoleZone) _updateConsoleZone(z); }
+        }
+        if (data.zones) {
+          for (const [id, s] of Object.entries(data.zones)) {
+            const z = _registeredZones.find(z => z.zoneId === id);
+            if (z) { _applySettings(z, s); if (z === _consoleZone) _updateConsoleZone(z); }
+          }
+        }
+      } catch (err) { console.error('[BaseConsole] Import failed', err); }
+      e.target.value = '';
+    };
+    reader.readAsText(file);
+  });
+}
+
+function _updateConsoleZone(z) {
+  if (!_consoleEl || !z) return;
+  _consoleZone = z;
+  const s = z.baseSettings;
+  _$('sbl-zone-name').textContent = z.zoneId;
+  _$('sbl-mesh-sw').style.background  = s.meshColor; _$('sbl-mesh-hex').value  = s.meshColor; _$('sbl-mesh-pick').value  = s.meshColor;
+  _$('sbl-bg-sw').style.background    = s.bgColor;   _$('sbl-bg-hex').value    = s.bgColor;   _$('sbl-bg-pick').value    = s.bgColor;
+  _$('sbl-mlw-sl').value  = s.meshLineWidth;  _$('sbl-mlw-val').textContent  = (+s.meshLineWidth).toFixed(1);
+  _$('sbl-gs-sl').value   = s.gridScale;      _$('sbl-gs-val').textContent   = (+s.gridScale).toFixed(2);
+  _$('sbl-glw-sl').value  = s.gridLineWidth;  _$('sbl-glw-val').textContent  = (+s.gridLineWidth).toFixed(1);
+}
+
+function _dlJSON(filename, data) {
+  const a = document.createElement('a');
+  a.href = 'data:application/json,' + encodeURIComponent(JSON.stringify(data, null, 2));
+  a.download = filename; a.click();
+}
+
+export function toggleBaseConsole() {
+  if (!_consoleEl) return;
+  _consoleOpen = !_consoleOpen;
+  _consoleEl.classList.toggle('sbl-open', _consoleOpen);
+}
+
+// ── Keyboard ──────────────────────────────────────────────────────────────────
+function _initKeyboard() {
+  document.addEventListener('keydown', e => {
+    if (e.target.matches('input, select, textarea, [contenteditable]')) return;
+    if (e.key === 'c' || e.key === 'C') { e.preventDefault(); toggleBaseConsole(); }
+    else if (e.key === 'z' || e.key === 'Z') {
+      e.preventDefault();
+      if (_mostInViewZone && _mostInViewZone.engineMounted) document.dispatchEvent(new CustomEvent('plyp-toggle-console'));
+    }
+  });
 }
 
 // ── Engine on tap ─────────────────────────────────────────────────────────────
@@ -338,31 +621,16 @@ async function _startEngine(z) {
   if (z.engineMounted) return;
   z.engineMounted = true;
 
-  // Create AudioContext in this gesture (iOS unlock)
   let audioCtx = null;
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
-  try {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
-  } catch (_) {}
+  try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch (_) {}
 
-  // Dynamically import PLY Player (not loaded before tap)
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=12'));
-  } catch (e) {
-    console.error('[scroll] Failed to load PLY Player:', e);
-    z.engineMounted = false;
-    return;
-  }
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=13'));
+  } catch (e) { console.error('[scroll] Failed to load PLY Player:', e); z.engineMounted = false; return; }
 
-  // Zone starts invisible over the preview — will fade in when engine is ready
-  Object.assign(z.element.style, {
-    opacity:    '0',
-    transition: 'none',
-    position:   'relative',
-    zIndex:     '2',
-  });
+  Object.assign(z.element.style, { opacity: '0', transition: 'none', position: 'relative', zIndex: '2' });
 
   mountPlyPlayer(z.element, {
     sessionUrl:          z.sessionUrl,
@@ -372,26 +640,15 @@ async function _startEngine(z) {
     audioContext:        audioCtx,
     tapAlreadyRequested: true,
     onReady() {
-      // Crossfade: engine fades in over 0.6 s, then stop preview for this zone
       z.element.style.transition = 'opacity 0.6s ease';
       z.element.style.opacity    = '1';
       setTimeout(() => {
         z.ready = false;
-        // Task 1: move grid inside zone's stacking context so it sits above the engine
-        // canvas (z-index:auto) but below status-bar (z-index:4) / console (z-index:20).
-        // .plyp has contain:layout which traps position:fixed children; use absolute instead
-        // (zone is 100vw × 100svh, so inset:0 gives the same viewport coverage).
         const gridSvg = document.getElementById('scroll-field');
         if (gridSvg) {
-          Object.assign(gridSvg.style, {
-            position:      'absolute',
-            inset:         '0',
-            width:         '100%',
-            height:        '100%',
-            zIndex:        '3',
-            pointerEvents: 'none',
-          });
+          Object.assign(gridSvg.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', zIndex: '3', pointerEvents: 'none' });
           z.element.appendChild(gridSvg);
+          _gridSvg = gridSvg;
           drawField(gridSvg);
         }
       }, 700);
@@ -405,12 +662,13 @@ async function _startEngine(z) {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 export function initPreviewLayer(zones) {
-  // Grid SVG (redrawn on resize)
   const gridSvg = document.getElementById('scroll-field');
+  _gridSvg = gridSvg;
   if (gridSvg) {
     drawField(gridSvg);
-    window.addEventListener('resize', () => drawField(gridSvg));
+    window.addEventListener('resize', () => { if (_gridSvg) drawField(_gridSvg); });
   }
-  // Start each zone's base layer
+  _buildConsole();
+  _initKeyboard();
   zones.forEach(cfg => _setupZone(cfg));
 }
