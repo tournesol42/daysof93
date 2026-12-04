@@ -4,6 +4,14 @@
 const ADDONS_BASE = 'https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/';
 const DRACO_PATH  = ADDONS_BASE + 'libs/draco/gltf/';
 
+// ── Preview rotation ──────────────────────────────────────────────────────────
+const PREVIEW_SPEED      = 0.12;   // rad/s — one full turn ≈ 52 s
+const PREVIEW_AXIS_DRIFT = 0.07;   // rad/s — how fast the rotation axis wanders
+
+// ── Grid visibility ───────────────────────────────────────────────────────────
+const GRID_LINE_OPACITY  = 0.36;   // base for grid/perspective/axis lines (was 0.18)
+const GRID_CROSS_OPACITY = 1.0;    // circle + crosshair (was 0.55)
+
 // ── Grid (verbatim from index.html drawField) ─────────────────────────────────
 function _daySeed() {
   const d = new Date();
@@ -19,21 +27,24 @@ function drawField(svg) {
   const camTilt = (_seededRand(_SEED + 2) - 0.5) * 0.02;
   const vpX = w * 0.5 + camX, vpY = h * 0.62;
   let lines = '';
+  // All line opacities scale proportionally from GRID_LINE_OPACITY (reference = 0.18 baseline).
+  const _lScale = GRID_LINE_OPACITY / 0.18;
   for (let i = 0; i <= 18; i++) {
-    const t = i / 18, y = vpY + Math.pow(t, 1.8) * (h - vpY), op = (0.34 * (1 - t * 0.65)).toFixed(3);
+    const t = i / 18, y = vpY + Math.pow(t, 1.8) * (h - vpY);
+    const op = Math.min(1, 0.34 * _lScale * (1 - t * 0.65)).toFixed(3);
     lines += '<line x1="0" y1="' + y + '" x2="' + w + '" y2="' + y + '" stroke="var(--line)" stroke-width="var(--hair)" opacity="' + op + '"/>';
   }
   for (let i = 0; i <= 16; i++) {
     const x = (i / 16) * w;
-    lines += '<line x1="' + x + '" y1="' + h + '" x2="' + (vpX + (x - vpX) * 0.12) + '" y2="' + vpY + '" stroke="var(--line)" stroke-width="var(--hair)" opacity="0.18"/>';
+    lines += '<line x1="' + x + '" y1="' + h + '" x2="' + (vpX + (x - vpX) * 0.12) + '" y2="' + vpY + '" stroke="var(--line)" stroke-width="var(--hair)" opacity="' + GRID_LINE_OPACITY + '"/>';
   }
   const ay = Math.sin(camTilt);
-  lines += '<line x1="0" y1="' + vpY + '" x2="' + w + '" y2="' + (vpY + ay * w) + '" stroke="var(--axis-x)" stroke-width="var(--hair)" opacity="0.48"/>';
-  lines += '<line x1="' + vpX + '" y1="0" x2="' + vpX + '" y2="' + h + '" stroke="var(--axis-y)" stroke-width="var(--hair)" opacity="0.42"/>';
+  lines += '<line x1="0" y1="' + vpY + '" x2="' + w + '" y2="' + (vpY + ay * w) + '" stroke="var(--axis-x)" stroke-width="var(--hair)" opacity="' + Math.min(1, 0.48 * _lScale).toFixed(2) + '"/>';
+  lines += '<line x1="' + vpX + '" y1="0" x2="' + vpX + '" y2="' + h + '" stroke="var(--axis-y)" stroke-width="var(--hair)" opacity="' + Math.min(1, 0.42 * _lScale).toFixed(2) + '"/>';
   const r = 9;
-  lines += '<circle cx="' + vpX + '" cy="' + vpY + '" r="' + r + '" fill="none" stroke="var(--ink)" stroke-width="var(--hair)" stroke-dasharray="2 3" opacity="0.55"/>';
-  lines += '<line x1="' + (vpX - r - 4) + '" y1="' + vpY + '" x2="' + (vpX + r + 4) + '" y2="' + vpY + '" stroke="var(--ink)" stroke-width="var(--hair)" opacity="0.55"/>';
-  lines += '<line x1="' + vpX + '" y1="' + (vpY - r - 4) + '" x2="' + vpX + '" y2="' + (vpY + r + 4) + '" stroke="var(--ink)" stroke-width="var(--hair)" opacity="0.55"/>';
+  lines += '<circle cx="' + vpX + '" cy="' + vpY + '" r="' + r + '" fill="none" stroke="var(--ink)" stroke-width="var(--hair)" stroke-dasharray="2 3" opacity="' + GRID_CROSS_OPACITY + '"/>';
+  lines += '<line x1="' + (vpX - r - 4) + '" y1="' + vpY + '" x2="' + (vpX + r + 4) + '" y2="' + vpY + '" stroke="var(--ink)" stroke-width="var(--hair)" opacity="' + GRID_CROSS_OPACITY + '"/>';
+  lines += '<line x1="' + vpX + '" y1="' + (vpY - r - 4) + '" x2="' + vpX + '" y2="' + (vpY + r + 4) + '" stroke="var(--ink)" stroke-width="var(--hair)" opacity="' + GRID_CROSS_OPACITY + '"/>';
   svg.innerHTML = lines;
 }
 
@@ -65,6 +76,7 @@ function _applyGridColor(bgHex) {
 
 // ── Shared WebGL canvas (one per page) ───────────────────────────────────────
 let _THREE = null, _renderer = null, _rafId = null, _tabHidden = false;
+let _qScratch = null, _vScratch = null; // reused each frame, allocated after _THREE loads
 const _registeredZones = [];
 
 async function _ensureRenderer() {
@@ -115,7 +127,17 @@ function _frame(now) {
   for (const z of _registeredZones) {
     if (!z.ready || z.engineMounted || !z.inView) continue;
     needsMore = true;
-    if (z.pivotGroup) z.pivotGroup.rotation.y += dt * 0.3;
+    if (z.pivotGroup) {
+      // Drifting-axis tumble: three slow sines with different periods normalised to a unit axis
+      z.axisTime += dt * PREVIEW_AXIS_DRIFT;
+      const at = z.axisTime;
+      const ax = Math.sin(at * 0.7), ay = Math.sin(at * 1.0 + 1.2), az = Math.sin(at * 0.4 + 2.5);
+      const len = Math.sqrt(ax*ax + ay*ay + az*az) || 1;
+      if (!_qScratch) { _qScratch = new _THREE.Quaternion(); _vScratch = new _THREE.Vector3(); }
+      _vScratch.set(ax/len, ay/len, az/len);
+      _qScratch.setFromAxisAngle(_vScratch, PREVIEW_SPEED * dt);
+      z.pivotGroup.quaternion.premultiply(_qScratch);
+    }
 
     const rect = z.element.getBoundingClientRect();
     const sy = window.innerHeight - rect.bottom;
@@ -139,6 +161,7 @@ async function _setupZone(cfg) {
     scene:         null,
     camera:        null,
     pivotGroup:    null,
+    axisTime:      0,
     ready:         false,
     engineMounted: false,
     inView:        false,
@@ -262,7 +285,7 @@ async function _startEngine(z) {
   // Dynamically import PLY Player (not loaded before tap)
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=7'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=9'));
   } catch (e) {
     console.error('[scroll] Failed to load PLY Player:', e);
     z.engineMounted = false;
