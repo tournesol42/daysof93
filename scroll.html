@@ -4,16 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: scroll-v13-base-console -->
+<!-- build: scroll-v14-fix-three-scope -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="/scroll/ply-player.css?v=13">
+<link rel="stylesheet" href="/scroll/ply-player.css?v=14">
 <!-- Preload preview renderer's Three.js (plain WebGL, no WebGPU, works on all iPhones) -->
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js" crossorigin>
+<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js" crossorigin>
 <style>
 :root {
   --line:   rgba(255,255,255,0.18);
@@ -35,10 +35,15 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
 <script type="importmap">
 {
   "imports": {
-    "three":        "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
-    "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
-    "three/tsl":    "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.tsl.js",
+    "three":         "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
+    "three/webgpu":  "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.webgpu.js",
+    "three/tsl":     "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.tsl.js",
     "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/"
+  },
+  "scopes": {
+    "https://cdn.jsdelivr.net/npm/three@0.186/": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js"
+    }
   }
 }
 </script>
@@ -100,7 +105,7 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
 })();
 </script>
 <script type="module">
-import { initPreviewLayer } from '/scroll/preview-layer.js?v=13';
+import { initPreviewLayer } from '/scroll/preview-layer.js?v=14';
 const q = new URLSearchParams(location.search);
 initPreviewLayer([
   {

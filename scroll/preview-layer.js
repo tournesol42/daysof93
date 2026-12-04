@@ -1,7 +1,9 @@
 // scroll/preview-layer.js  v13
 // Base layer: perspective grid SVG + preview mesh renderer + base-layer console + keyboard shortcuts
 
-const ADDONS_BASE = 'https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/';
+// @0.186/ (no .0) keeps the preview in its own importmap scope so LineMaterial.js
+// resolves 'three' → three.module.js (WebGL), not the engine's three.webgpu.js.
+const ADDONS_BASE = 'https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/';
 const DRACO_PATH  = ADDONS_BASE + 'libs/draco/gltf/';
 
 // ── Preview rotation ──────────────────────────────────────────────────────────
@@ -136,7 +138,7 @@ let _mostInViewZone = null;
 
 async function _ensureRenderer() {
   if (_renderer) return;
-  _THREE = await import('https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js');
+  _THREE = await import('https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js');
 
   [{ LineSegments2: _LineSegments2 }, { LineSegmentsGeometry: _LineSegmentsGeometry }, { LineMaterial: _LineMaterial }] = await Promise.all([
     import(ADDONS_BASE + 'lines/LineSegments2.js'),
@@ -269,92 +271,13 @@ async function _setupZone(cfg) {
   };
   _registeredZones.push(z);
 
-  // Apply bg from settings right away
+  // Apply bg immediately — synchronous, before any async that could fail
   z.element.style.background = settings.bgColor;
   _applyGridColor(settings.bgColor);
-
-  // Fetch session.json — also used by engine
-  const S = window.DO93_SCROLL || {};
-  if (S.xhr && S.prefetch && !S.prefetch[z.sessionUrl]) {
-    S.prefetch[z.sessionUrl] = S.xhr(z.sessionUrl, 'text');
-    S.prefetch[z.sessionUrl].promise.catch(() => {});
-  }
-  let sessText = null;
-  try {
-    sessText = S.prefetch && S.prefetch[z.sessionUrl]
-      ? await S.prefetch[z.sessionUrl].promise
-      : await fetch(z.sessionUrl).then(r => r.text());
-  } catch (e) { console.warn('[Preview] session fetch failed', e); }
-
-  const cur = sessText ? (JSON.parse(sessText).current || {}) : {};
-
-  // Session values fill in if no localStorage override exists
-  if (!saved || !saved.bgColor)   { settings.bgColor   = cur.bgColor   || baseDefaults.bgColor;   z.element.style.background = settings.bgColor; _applyGridColor(settings.bgColor); }
-  if (!saved || !saved.meshColor) { settings.meshColor = cur.meshColor || baseDefaults.meshColor; }
-
-  // Engine bg changes update the grid colour (but do NOT overwrite base settings)
   z.element.addEventListener('plyp-bg', ev => _applyGridColor(ev.detail));
 
-  await _ensureRenderer();
-
-  z.scene  = new _THREE.Scene();
-  z.camera = new _THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 1000);
-  if (Array.isArray(cur.camPos) && cur.camPos.length === 3) z.camera.position.fromArray(cur.camPos);
-  else z.camera.position.set(0, 0, 3);
-  const tgt = Array.isArray(cur.camTarget) && cur.camTarget.length === 3 ? cur.camTarget : [0, 0, 0];
-  z.camera.lookAt(...tgt);
-
-  const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([
-    import(ADDONS_BASE + 'loaders/GLTFLoader.js'),
-    import(ADDONS_BASE + 'loaders/DRACOLoader.js'),
-  ]);
-  const dracoLoader = new DRACOLoader();
-  dracoLoader.setDecoderPath(DRACO_PATH);
-  const loader = new GLTFLoader();
-  loader.setDRACOLoader(dracoLoader);
-
-  const wireframeOnly = !!cur.wireframeOnly;
-  const wfQuadMode    = cur.wfQuadMode !== false;
-
-  loader.load(z.previewUrl, gltf => {
-    gltf.scene.updateMatrixWorld(true);
-    const pivotGroup = new _THREE.Group();
-
-    z.fillMaterial = new _THREE.MeshBasicMaterial({ color: new _THREE.Color(settings.meshColor) });
-    z.lineMaterial = new _LineMaterial({ color: settings.meshColor, linewidth: settings.meshLineWidth });
-    z.lineMaterial.resolution.set(window.innerWidth, window.innerHeight);
-
-    gltf.scene.traverse(c => {
-      if (!c.isMesh) return;
-      const geo = c.geometry.clone();
-      geo.applyMatrix4(c.matrixWorld);
-      if (!geo.attributes.normal) geo.computeVertexNormals();
-
-      if (!wireframeOnly) {
-        pivotGroup.add(new _THREE.Mesh(geo, z.fillMaterial));
-      }
-      // Always add fat edges (thickness controlled by meshLineWidth)
-      const edgesGeo = wfQuadMode ? new _THREE.EdgesGeometry(geo, 1) : new _THREE.EdgesGeometry(geo);
-      const lsGeo = new _LineSegmentsGeometry();
-      lsGeo.fromEdgesGeometry(edgesGeo);
-      edgesGeo.dispose();
-      pivotGroup.add(new _LineSegments2(lsGeo, z.lineMaterial));
-    });
-
-    const box = new _THREE.Box3().setFromObject(pivotGroup);
-    const ctr = new _THREE.Vector3();
-    box.getCenter(ctr);
-    pivotGroup.position.sub(ctr);
-
-    z.scene.add(pivotGroup);
-    z.pivotGroup = pivotGroup;
-    z.ready = true;
-
-    if (S.startPrefetch) S.startPrefetch();
-    _scheduleRaf();
-  }, undefined, err => console.error('[Preview] GLB load error:', err));
-
-  // IntersectionObserver: 11 thresholds for most-in-view tracking
+  // Tap → engine and IntersectionObserver registered HERE so they work even if preview fails
+  z.element.addEventListener('click', () => _startEngine(z), { once: true });
   const thresholds = Array.from({ length: 11 }, (_, i) => i / 10);
   const io = new IntersectionObserver(entries => {
     for (const en of entries) { z.inView = en.isIntersecting; z.inViewRatio = en.intersectionRatio; if (z.inView) _scheduleRaf(); }
@@ -362,7 +285,85 @@ async function _setupZone(cfg) {
   }, { threshold: thresholds });
   io.observe(z.element);
 
-  z.element.addEventListener('click', () => _startEngine(z), { once: true });
+  // Preview mesh init — failure here must not prevent tap → engine
+  try {
+    const S = window.DO93_SCROLL || {};
+    if (S.xhr && S.prefetch && !S.prefetch[z.sessionUrl]) {
+      S.prefetch[z.sessionUrl] = S.xhr(z.sessionUrl, 'text');
+      S.prefetch[z.sessionUrl].promise.catch(() => {});
+    }
+    let sessText = null;
+    try {
+      sessText = S.prefetch && S.prefetch[z.sessionUrl]
+        ? await S.prefetch[z.sessionUrl].promise
+        : await fetch(z.sessionUrl).then(r => r.text());
+    } catch (e) { console.warn('[Preview] session fetch failed', e); }
+
+    const cur = sessText ? (JSON.parse(sessText).current || {}) : {};
+
+    if (!saved || !saved.bgColor)   { settings.bgColor   = cur.bgColor   || baseDefaults.bgColor;   z.element.style.background = settings.bgColor; _applyGridColor(settings.bgColor); }
+    if (!saved || !saved.meshColor) { settings.meshColor = cur.meshColor || baseDefaults.meshColor; }
+
+    await _ensureRenderer();
+
+    z.scene  = new _THREE.Scene();
+    z.camera = new _THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 1000);
+    if (Array.isArray(cur.camPos) && cur.camPos.length === 3) z.camera.position.fromArray(cur.camPos);
+    else z.camera.position.set(0, 0, 3);
+    const tgt = Array.isArray(cur.camTarget) && cur.camTarget.length === 3 ? cur.camTarget : [0, 0, 0];
+    z.camera.lookAt(...tgt);
+
+    const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([
+      import(ADDONS_BASE + 'loaders/GLTFLoader.js'),
+      import(ADDONS_BASE + 'loaders/DRACOLoader.js'),
+    ]);
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath(DRACO_PATH);
+    const loader = new GLTFLoader();
+    loader.setDRACOLoader(dracoLoader);
+
+    const wireframeOnly = !!cur.wireframeOnly;
+    const wfQuadMode    = cur.wfQuadMode !== false;
+
+    loader.load(z.previewUrl, gltf => {
+      gltf.scene.updateMatrixWorld(true);
+      const pivotGroup = new _THREE.Group();
+
+      z.fillMaterial = new _THREE.MeshBasicMaterial({ color: new _THREE.Color(settings.meshColor) });
+      z.lineMaterial = new _LineMaterial({ color: settings.meshColor, linewidth: settings.meshLineWidth });
+      z.lineMaterial.resolution.set(window.innerWidth, window.innerHeight);
+
+      gltf.scene.traverse(c => {
+        if (!c.isMesh) return;
+        const geo = c.geometry.clone();
+        geo.applyMatrix4(c.matrixWorld);
+        if (!geo.attributes.normal) geo.computeVertexNormals();
+
+        if (!wireframeOnly) {
+          pivotGroup.add(new _THREE.Mesh(geo, z.fillMaterial));
+        }
+        const edgesGeo = wfQuadMode ? new _THREE.EdgesGeometry(geo, 1) : new _THREE.EdgesGeometry(geo);
+        const lsGeo = new _LineSegmentsGeometry();
+        lsGeo.fromEdgesGeometry(edgesGeo);
+        edgesGeo.dispose();
+        pivotGroup.add(new _LineSegments2(lsGeo, z.lineMaterial));
+      });
+
+      const box = new _THREE.Box3().setFromObject(pivotGroup);
+      const ctr = new _THREE.Vector3();
+      box.getCenter(ctr);
+      pivotGroup.position.sub(ctr);
+
+      z.scene.add(pivotGroup);
+      z.pivotGroup = pivotGroup;
+      z.ready = true;
+
+      if (S.startPrefetch) S.startPrefetch();
+      _scheduleRaf();
+    }, undefined, err => console.error('[Preview] GLB load error:', err));
+  } catch (e) {
+    console.error('[Preview] setup failed — tap-to-start still works:', e);
+  }
 }
 
 // ── Apply settings to a zone (live update + localStorage) ────────────────────
@@ -627,7 +628,7 @@ async function _startEngine(z) {
 
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=13'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=14'));
   } catch (e) { console.error('[scroll] Failed to load PLY Player:', e); z.engineMounted = false; return; }
 
   Object.assign(z.element.style, { opacity: '0', transition: 'none', position: 'relative', zIndex: '2' });
