@@ -2370,6 +2370,9 @@ function stopAudio() {
   zone.onAudioState(audioBuffer ? 'ready' : 'none');
 }
 
+// Stop when another zone starts audio
+document.addEventListener('do93-stop-audio', e => { if (e.detail !== root) stopAudio(); });
+
 function loadAudioFile(f) {
   audioFile = f;
   stopAudio();

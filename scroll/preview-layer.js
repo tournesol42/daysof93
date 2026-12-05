@@ -274,6 +274,9 @@ async function _setupZone(cfg) {
     inViewRatio:   0,
     ready:         false,
     engineMounted: false,
+    consoleEvent:  cfg.consoleEvent  || null,
+    engineLoader:  cfg.engineLoader  || null,
+    skipPreview:   cfg.skipPreview   || false,
   };
   _registeredZones.push(z);
 
@@ -294,6 +297,9 @@ async function _setupZone(cfg) {
     _updateMostInView();
   }, { threshold: thresholds });
   io.observe(z.element);
+
+  // skipPreview zones (e.g. zone 2) run their own engine from the start
+  if (z.skipPreview) return;
 
   // Preview mesh init — failure here must not prevent tap → engine
   try {
@@ -621,7 +627,10 @@ function _initKeyboard() {
     if (e.key === 'c' || e.key === 'C') { e.preventDefault(); toggleBaseConsole(); }
     else if (e.key === 'z' || e.key === 'Z') {
       e.preventDefault();
-      if (_mostInViewZone && _mostInViewZone.engineMounted) document.dispatchEvent(new CustomEvent('plyp-toggle-console'));
+      if (_mostInViewZone && (_mostInViewZone.engineMounted || _mostInViewZone.skipPreview)) {
+        const ev = _mostInViewZone.consoleEvent || 'plyp-toggle-console';
+        document.dispatchEvent(new CustomEvent(ev));
+      }
     }
   });
 }
@@ -635,9 +644,14 @@ async function _startEngine(z) {
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
   try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch (_) {}
 
+  if (z.engineLoader) {
+    z.engineLoader(z.element, audioCtx);
+    return;
+  }
+
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=18'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=19'));
   } catch (e) { console.error('[scroll] Failed to load PLY Player:', e); z.engineMounted = false; return; }
 
   Object.assign(z.element.style, { opacity: '0', transition: 'none', position: 'relative', zIndex: '2' });

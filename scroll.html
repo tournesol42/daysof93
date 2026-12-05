@@ -4,16 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: scroll-v18-fix-engine-mount-grid -->
+<!-- build: zone2-coloursplash -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="/scroll/ply-player.css?v=18">
+<link rel="stylesheet" href="/scroll/ply-player.css?v=19">
+<link rel="stylesheet" href="/scroll/coloursplash.css?v=19">
 <!-- Preload preview renderer's Three.js (plain WebGL, no WebGPU, works on all iPhones) -->
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js" crossorigin>
+<script src="/scroll/colorpicker.js?v=19" defer></script>
 <style>
 :root {
   --line:   rgba(255,255,255,0.18);
@@ -53,7 +55,7 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
 <!-- z-index:2 (body) — zone element (set by preview-layer.js on tap, engine canvas at z-index:2 inside zone) -->
 <section class="scroll-zone" id="zone-ply-player" data-zone="ply-player"></section>
 
-<section class="scroll-zone scroll-placeholder" data-zone="placeholder">ZONE 2</section>
+<section class="scroll-zone" id="zone-coloursplash" data-zone="coloursplash"></section>
 
 <script>
 // Prefetch: session.json only at first. Mesh + audio start after preview GLB loads
@@ -63,6 +65,9 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
   S.PLY_SESSION  = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/session.json';
   S.MESH_URL     = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/mesh_160k_notex_draco.glb';
   S.PREVIEW_URL  = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/preview_25k_draco.glb';
+  S.CS_SESSION   = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/zone2/session.json';
+  S.CS_MESH_URL  = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/zone2/coloursplash3.glb';
+  S.CS_AUDIO_URL = 'https://daysof93-cdn.b-cdn.net/Scroll%20page/zone2/GENERATIONS%20120%20bpm.mp3';
   S.prefetch = {};
   S.xhr = function (url, type) {
     var job = { loaded: 0, total: 0, listeners: [] };
@@ -100,14 +105,36 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
 })();
 </script>
 <script type="module">
-import { initPreviewLayer } from '/scroll/preview-layer.js?v=18';
+import { initPreviewLayer } from '/scroll/preview-layer.js?v=19';
 const q = new URLSearchParams(location.search);
+const S = window.DO93_SCROLL;
+
+// Zone 2 (Coloursplash): lazy-load engine on first view, audio on tap
+(function () {
+  const el = document.getElementById('zone-coloursplash');
+  if (!el) return;
+  let mounted = false;
+  const io = new IntersectionObserver(entries => {
+    if (mounted || !entries.some(e => e.isIntersecting)) return;
+    mounted = true;
+    io.disconnect();
+    import('/scroll/coloursplash.js?v=19').then(m => {
+      m.mountColoursplash(el, {
+        sessionUrl: S.CS_SESSION,
+        meshUrl:    S.CS_MESH_URL,
+        audioUrl:   S.CS_AUDIO_URL,
+      });
+    }).catch(e => console.error('[scroll] coloursplash load failed:', e));
+  }, { threshold: 0.01 });
+  io.observe(el);
+})();
+
 initPreviewLayer([
   {
     element:      document.getElementById('zone-ply-player'),
-    sessionUrl:   window.DO93_SCROLL.PLY_SESSION,
-    meshUrl:      window.DO93_SCROLL.MESH_URL,
-    previewUrl:   window.DO93_SCROLL.PREVIEW_URL,
+    sessionUrl:   S.PLY_SESSION,
+    meshUrl:      S.MESH_URL,
+    previewUrl:   S.PREVIEW_URL,
     startDensity: 100,
     forceWebGL:   q.get('webgl') === '1',
     baseLayer: {
@@ -116,6 +143,15 @@ initPreviewLayer([
       meshLineWidth: 1,
       gridScale:     1,
       gridLineWidth: 0.5,
+    },
+  },
+  {
+    element:       document.getElementById('zone-coloursplash'),
+    skipPreview:   true,
+    consoleEvent:  'cs-toggle-console',
+    engineLoader:  (el, audioCtx) => el.dispatchEvent(new CustomEvent('cs-start-audio', { detail: audioCtx })),
+    baseLayer: {
+      bgColor: '#E9E5D8',
     },
   },
 ]);
