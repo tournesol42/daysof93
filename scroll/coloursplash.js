@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v19
+// scroll/coloursplash.js  v20
 // Zone 2 — Coloursplash: coloured 3-D mesh with draft lines, audio, presets
 // export mountColoursplash(root, opts)
 
@@ -169,17 +169,30 @@ export async function mountColoursplash(root, opts = {}) {
   let conObj = null;
 
   // ── Camera presets ────────────────────────────────────────────────────────
-  let presetCamOn = false;
+  let presetCam = false;
+  try { presetCam = localStorage.getItem('do93.scroll.cs.presetCam') === '1'; } catch(e) {}
 
   // ── Morph / presets ───────────────────────────────────────────────────────
   const presets = new Array(NSLOTS).fill(null);
-  let morphSrc = null, morphDst = null, morphT = 0, morphing = false;
-  let saveSlot = 0;
+  let morphPos = 0, morphTarget = 0, morphActive = false, pingDir = 1, morphPair = '';
+  const morphCache = new Map();
 
   // ── Audio ─────────────────────────────────────────────────────────────────
   let actx = null, analyser = null, fdata = null;
-  let asrc = null, aPlaying = false, abuf = null, aBuf_raw = null; // aBuf_raw = arraybuffer from XHR
-  const AUD = { bass:0, mid:0, hi:0, rms:0 };
+  let asrc = null, aPlaying = false, abuf = null, aBuf_raw = null;
+  let bassPrev = 0;
+  const lastHit = {};
+  const envState = { envScale: 0, envMorph: 0, envEcho: 0 };
+  const AUD = {
+    hitRotate: { thr: 0.55, amt: 0 },
+    hitShades: { thr: 0.70, amt: 0 },
+    hitShift:  { thr: 0.45, amt: 0 },
+    envScale:  { thr: 0.10, amt: 0, resp: 0.5 },
+    envMorph:  { thr: 0.10, amt: 0, resp: 0.5 },
+    envEcho:   { thr: 0.10, amt: 0, resp: 0.5 },
+    hitMorph:  { thr: 0.55, amt: 0 },
+    minGap: 120, morphDir: 'fwd', morphLag: 0.4,
+  };
 
   // ── RAF state ─────────────────────────────────────────────────────────────
   let rafId = null, inView = false, tabHidden = false;
@@ -189,6 +202,10 @@ export async function mountColoursplash(root, opts = {}) {
   let consoleOpen = false;
 
   // ── Helpers ───────────────────────────────────────────────────────────────
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const lerpHex = (a, b, t) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
+  const filled = () => presets.map((p, i) => p ? i : -1).filter(i => i >= 0);
+
   function el(tag, attrs={}, children=[]) {
     const e = document.createElement(tag);
     for(const [k,v] of Object.entries(attrs)) {
@@ -401,7 +418,7 @@ export async function mountColoursplash(root, opts = {}) {
   }
 
   // ── Echo ───────────────────────────────────────────────────────────────────
-  function tickEcho(dt) {
+  function tickEcho(dt, delayMul = 1) {
     if (!S.echoOn || !meshObj) return;
     // push current transform
     const mat = new THREE.Matrix4().copy(pivot.matrixWorld);
@@ -423,7 +440,7 @@ export async function mountColoursplash(root, opts = {}) {
       const frac = i / Math.max(1, echoHistory.length - 1);
       echoObjs[i].matrixAutoUpdate = false;
       echoObjs[i].matrix.copy(e.matrix);
-      const delay = (echoHistory.length - 1 - i) * S.echoDelay;
+      const delay = (echoHistory.length - 1 - i) * S.echoDelay * delayMul;
       echoObjs[i].material.opacity = S.echoOpacity * Math.pow(S.echoFeedback, echoHistory.length - 1 - i) * S.lineOpacity;
       echoObjs[i].material.color.set(S.draftColor);
     }
@@ -544,45 +561,33 @@ export async function mountColoursplash(root, opts = {}) {
   }
 
   // ── Load session JSON ──────────────────────────────────────────────────────
+  function applySessionS(src) {
+    // Apply all matching S-keys from src object
+    for (const k of Object.keys(S)) if (src[k] !== undefined) S[k] = JSON.parse(JSON.stringify(src[k]));
+  }
+
   async function applySession(st) {
     if (!st) return;
-    // Colors
-    if (Array.isArray(st.colors)) S.colors = st.colors.slice(0, MAXC);
-    if (st.nColors != null) S.nColors = st.nColors;
-    if (st.bg) S.bg = st.bg;
-    if (st.lineColor) S.lineColor = st.lineColor;
-    if (st.lineOpacity != null) S.lineOpacity = st.lineOpacity;
-    if (st.lines != null) S.lines = st.lines;
-    if (st.shading != null) S.shading = st.shading;
-    if (st.autoRotate != null) S.autoRotate = st.autoRotate;
-    if (st.rotSpeed != null) S.rotSpeed = st.rotSpeed;
-    if (st.scale != null) S.scale = st.scale;
-    if (st.areaSeed != null) S.areaSeed = st.areaSeed;
-    if (st.shadeSeed != null) S.shadeSeed = st.shadeSeed;
-    if (st.shadeRange != null) S.shadeRange = st.shadeRange;
-    if (st.hueDrift != null) S.hueDrift = st.hueDrift;
-    if (st.edgeMix != null) S.edgeMix = st.edgeMix;
-    if (st.changeTime != null) S.changeTime = st.changeTime;
-    if (st.shiftRate != null) S.shiftRate = st.shiftRate;
-    if (st.falloff != null) S.falloff = st.falloff;
-    if (st.draftColor) S.draftColor = st.draftColor;
-    if (st.echoOn != null) S.echoOn = st.echoOn;
-    if (st.echoTaps != null) S.echoTaps = st.echoTaps;
-    if (st.echoDelay != null) S.echoDelay = st.echoDelay;
-    if (st.echoFeedback != null) S.echoFeedback = st.echoFeedback;
-    if (st.echoOpacity != null) S.echoOpacity = st.echoOpacity;
-    if (st.conOn != null) S.conOn = st.conOn;
-    if (st.conCount != null) S.conCount = st.conCount;
-    if (st.conLength != null) S.conLength = st.conLength;
-    if (st.conSeed != null) S.conSeed = st.conSeed;
-    if (st.conOpacity != null) S.conOpacity = st.conOpacity;
-    if (st.conMarks != null) S.conMarks = st.conMarks;
-    // Camera if saved
-    if (st.camera) {
-      camera.position.fromArray(st.camera.position);
-      controls.target.fromArray(st.camera.target || [0,0,0]);
-      controls.update();
+    // Presets array
+    if (Array.isArray(st.presets)) {
+      for (let i = 0; i < Math.min(st.presets.length, NSLOTS); i++) presets[i] = st.presets[i];
+      savePresetsLocal();
     }
+    // Audio routes
+    if (st.audio) {
+      for (const k of Object.keys(AUD)) {
+        if (st.audio[k] !== undefined) AUD[k] = typeof AUD[k] === 'object' ? { ...AUD[k], ...st.audio[k] } : st.audio[k];
+      }
+    }
+    // Current look (applies S values + camera)
+    if (st.current) {
+      applySessionS(st.current);
+      if (st.current.cam) { camera.position.fromArray(st.current.cam); controls.target.fromArray(st.current.camTarget || [0,0,0]); controls.update(); }
+      return;
+    }
+    // Legacy flat session format
+    applySessionS(st);
+    if (st.camera) { camera.position.fromArray(st.camera.position); controls.target.fromArray(st.camera.target || [0,0,0]); controls.update(); }
   }
 
   // ── Presets ────────────────────────────────────────────────────────────────
@@ -599,29 +604,23 @@ export async function mountColoursplash(root, opts = {}) {
   }
   function capturePreset(slot) {
     presets[slot] = {
-      colors: S.colors.slice(),
-      nColors: S.nColors,
-      areaSeed: S.areaSeed,
-      shadeSeed: S.shadeSeed,
-      shadeRange: S.shadeRange,
-      hueDrift: S.hueDrift,
-      bg: S.bg,
-      lineColor: S.lineColor,
-      lineOpacity: S.lineOpacity,
-      lines: S.lines,
-      shading: S.shading,
+      colors: S.colors.slice(), nColors: S.nColors,
+      areaSeed: S.areaSeed, shadeSeed: S.shadeSeed,
+      shadeRange: S.shadeRange, hueDrift: S.hueDrift,
+      bg: S.bg, lineColor: S.lineColor, lineOpacity: S.lineOpacity,
+      draftColor: S.draftColor, lines: S.lines, shading: S.shading,
+      rotSpeed: S.rotSpeed, scale: S.scale,
+      echoDelay: S.echoDelay, echoFeedback: S.echoFeedback, echoOpacity: S.echoOpacity,
+      conLength: S.conLength, conOpacity: S.conOpacity,
+      cam: camera.position.toArray(), camTarget: controls.target.toArray(),
     };
+    morphCache.clear(); morphPair = '';
     savePresetsLocal();
     renderPresetThumbs();
   }
   function recallPreset(slot) {
     const p = presets[slot]; if (!p) return;
-    morphSrc = {
-      colors: colorB.slice(),
-      colorAssign: colorAssign.slice(),
-      shadeAssign: shadeAssign.slice(),
-    };
-    // Apply
+    const prevColors = colorB.slice();
     if (p.colors) S.colors = p.colors.slice();
     if (p.nColors != null) S.nColors = p.nColors;
     if (p.areaSeed != null) S.areaSeed = p.areaSeed;
@@ -631,16 +630,21 @@ export async function mountColoursplash(root, opts = {}) {
     if (p.bg != null) S.bg = p.bg;
     if (p.lineColor != null) S.lineColor = p.lineColor;
     if (p.lineOpacity != null) S.lineOpacity = p.lineOpacity;
+    if (p.draftColor != null) S.draftColor = p.draftColor;
     if (p.lines != null) S.lines = p.lines;
     if (p.shading != null) S.shading = p.shading;
-    assignAreas();
-    colorA = morphSrc.colors;
-    colorB = S.colors.slice(0, Math.min(MAXC, S.nColors));
-    setColors(colorA, colorB);
-    mixT = 0;
-    morphing = true;
-    applyLook();
-    syncUI();
+    if (p.rotSpeed != null) S.rotSpeed = p.rotSpeed;
+    if (p.scale != null) S.scale = p.scale;
+    if (p.echoDelay != null) S.echoDelay = p.echoDelay;
+    if (p.echoFeedback != null) S.echoFeedback = p.echoFeedback;
+    if (p.echoOpacity != null) S.echoOpacity = p.echoOpacity;
+    if (p.conLength != null) S.conLength = p.conLength;
+    if (p.conOpacity != null) S.conOpacity = p.conOpacity;
+    if (presetCam && p.cam) { camera.position.fromArray(p.cam); if (p.camTarget) controls.target.fromArray(p.camTarget); controls.update(); }
+    assignAreas(); rollShades();
+    colorA = prevColors; colorB = S.colors.slice(0, Math.min(MAXC, S.nColors));
+    setColors(colorA, colorB); mixT = 0;
+    applyLook(); syncUI();
   }
   function renderPresetThumbs() {
     const pg = body.querySelector('.preset-grid'); if (!pg) return;
@@ -695,7 +699,7 @@ export async function mountColoursplash(root, opts = {}) {
     if (!analyser) {
       analyser = actx.createAnalyser();
       analyser.fftSize = 2048;
-      analyser.smoothingTimeConstant = 0.5;
+      analyser.smoothingTimeConstant = 0;
       analyser.connect(actx.destination);
       fdata = new Uint8Array(analyser.frequencyBinCount);
     }
@@ -716,20 +720,144 @@ export async function mountColoursplash(root, opts = {}) {
     syncPlayBtn();
   }
 
-  function tickAudio() {
-    if (!analyser || !aPlaying || !fdata) { AUD.bass=0; AUD.mid=0; AUD.hi=0; AUD.rms=0; return; }
+  function readBass() {
+    if (!analyser || !aPlaying || !fdata) return 0;
     analyser.getByteFrequencyData(fdata);
-    const n = fdata.length;
-    let b=0,m=0,h=0,rms=0;
-    const bEnd=Math.floor(n*0.04), mEnd=Math.floor(n*0.3);
-    for(let i=0;i<n;i++){
-      const v=fdata[i]/255;
-      rms+=v*v;
-      if(i<bEnd) b+=v;
-      else if(i<mEnd) m+=v;
-      else h+=v;
+    const hz = actx.sampleRate / analyser.fftSize;
+    const top = Math.max(2, Math.round(150 / hz));
+    let s = 0; for (let i = 1; i <= top; i++) s += fdata[i];
+    return s / top / 255;
+  }
+
+  function routeEnv(key, bass, dt) {
+    const r = AUD[key];
+    const g = Math.max(0, (bass - r.thr) / Math.max(0.01, 1 - r.thr));
+    const rel = lerp(0.8, 0.005, Math.pow(r.resp ?? 0.5, 0.6));
+    const e = envState[key];
+    envState[key] = g > e ? g : e + (g - e) * (1 - Math.exp(-dt / rel));
+    return envState[key];
+  }
+
+  function morphDirStep(step) {
+    const nF = filled().length;
+    if (AUD.morphDir === 'fwd') morphTarget += step;
+    else if (AUD.morphDir === 'bwd') morphTarget -= step;
+    else {
+      morphTarget += step * pingDir;
+      if (morphTarget >= nF - 1) { morphTarget = nF - 1; pingDir = -1; }
+      if (morphTarget <= 0) { morphTarget = 0; pingDir = 1; }
     }
-    AUD.bass=b/bEnd; AUD.mid=m/(mEnd-bEnd); AUD.hi=h/(n-mEnd); AUD.rms=Math.sqrt(rms/n);
+    morphActive = true;
+  }
+
+  function audioHits(bass, now) {
+    const fire = (key, fn) => {
+      const r = AUD[key]; if (r.amt <= 0) return;
+      if (bass >= r.thr && bassPrev < r.thr && now - (lastHit[key] || 0) > AUD.minGap) {
+        lastHit[key] = now; fn(r.amt);
+      }
+    };
+    const morphing = (AUD.envMorph.amt > 0 || AUD.hitMorph.amt > 0) && filled().length >= 2;
+    if (filled().length >= 2) fire('hitMorph', a => morphDirStep(a));
+    if (!morphing) fire('hitRotate', a => rotateColors(Math.max(1, Math.round(a))));
+    if (!morphing) fire('hitShades', a => { if (Math.random() < a) shuffleShades(); });
+    fire('hitShift', a => shiftFaces(a));
+  }
+
+  function rotateColors(steps) {
+    const nC = Math.max(1, Math.min(MAXC, S.nColors));
+    colorAssign = colorAssign.map(ci => ((ci + Math.round(steps)) % nC + nC) % nC);
+    colorA = colorB.slice(); colorB = S.colors.slice(0, nC);
+    setColors(colorA, colorB); mixT = 0; scheduleRaf();
+  }
+
+  function shuffleShades() {
+    S.shadeSeed = (Math.random() * 1e9) | 0;
+    rollShades();
+    colorA = colorB.slice(); setColors(colorA, colorA); scheduleRaf();
+  }
+
+  function shiftFaces(n) {
+    if (!faceGroups.length) return;
+    const nC = Math.max(1, Math.min(MAXC, S.nColors));
+    const count = Math.max(1, Math.round(n));
+    for (let i = 0; i < count; i++) {
+      const fi = Math.floor(Math.random() * faceGroups.length);
+      colorAssign[fi] = Math.floor(Math.random() * nC);
+      shadeAssign[fi] = (Math.random() * 2 - 1) * S.shadeRange;
+    }
+    colorA = colorB.slice(); setColors(colorA, colorA); scheduleRaf();
+  }
+
+  // ── Morph helpers ─────────────────────────────────────────────────────────
+  function computePresetFaceColors(preset) {
+    if (!faceGroups.length || !preset) return null;
+    const savedColorAssign = colorAssign.slice();
+    const savedShadeAssign = shadeAssign.slice();
+    const savedColors = S.colors.slice();
+    const savedNColors = S.nColors, savedAreaSeed = S.areaSeed, savedShadeSeed = S.shadeSeed;
+    if (preset.colors) S.colors = preset.colors.slice();
+    if (preset.nColors != null) S.nColors = preset.nColors;
+    if (preset.areaSeed != null) S.areaSeed = preset.areaSeed;
+    if (preset.shadeSeed != null) S.shadeSeed = preset.shadeSeed;
+    assignAreas(); rollShades();
+    const nF = faceGroups.length;
+    const buf = new Float32Array(nF * 3);
+    for (let fi = 0; fi < nF; fi++) {
+      const [r, g, b] = hexToRgb01(faceHexAt(fi, S.colors));
+      buf[fi*3] = r; buf[fi*3+1] = g; buf[fi*3+2] = b;
+    }
+    colorAssign = savedColorAssign; shadeAssign = savedShadeAssign;
+    S.colors = savedColors; S.nColors = savedNColors;
+    S.areaSeed = savedAreaSeed; S.shadeSeed = savedShadeSeed;
+    return buf;
+  }
+
+  function writePresetToAttr(attrName, faceBuf) {
+    if (!meshGeo || !faceBuf) return;
+    const idx = meshGeo.index ? meshGeo.index.array : null;
+    const tCount = idx ? idx.length/3 : meshGeo.attributes.position.count/3;
+    const nV = meshGeo.attributes.position.count;
+    let attr = meshGeo.attributes[attrName];
+    if (!attr) { attr = new THREE.BufferAttribute(new Float32Array(nV*3), 3); meshGeo.setAttribute(attrName, attr); }
+    const triToFace = new Int32Array(tCount);
+    faceGroups.forEach((g, fi) => { for (const t of g.tris) triToFace[t] = fi; });
+    for (let t = 0; t < tCount; t++) {
+      const fi = triToFace[t];
+      const r = faceBuf[fi*3], g = faceBuf[fi*3+1], b = faceBuf[fi*3+2];
+      for (let v = 0; v < 3; v++) {
+        const vi = idx ? idx[t*3+v] : t*3+v;
+        attr.setXYZ(vi, r, g, b);
+      }
+    }
+    attr.needsUpdate = true;
+  }
+
+  function applyMorph(pos) {
+    const f = filled();
+    if (f.length < 2 || !meshGeo) return;
+    const n = f.length, p = ((pos % n) + n) % n;
+    const i0 = Math.floor(p), i1 = (i0 + 1) % n, t = p - i0;
+    const A = presets[f[i0]], B = presets[f[i1]];
+    const pairKey = f[i0] + '>' + f[i1];
+    if (pairKey !== morphPair) {
+      let bufA = morphCache.get(f[i0]); if (!bufA) { bufA = computePresetFaceColors(A); morphCache.set(f[i0], bufA); }
+      let bufB = morphCache.get(f[i1]); if (!bufB) { bufB = computePresetFaceColors(B); morphCache.set(f[i1], bufB); }
+      writePresetToAttr('aColA', bufA); writePresetToAttr('aColB', bufB);
+      morphPair = pairKey;
+    }
+    meshMat.uniforms.uMix.value = t;
+    for (const k of ['shading','lineOpacity','rotSpeed','scale','echoDelay','echoFeedback','echoOpacity','conLength','conOpacity']) {
+      if (A[k] !== undefined && B[k] !== undefined) S[k] = lerp(A[k], B[k], t);
+    }
+    if (A.bg && B.bg) S.bg = lerpHex(A.bg, B.bg, t);
+    if (A.lineColor && B.lineColor) S.lineColor = lerpHex(A.lineColor, B.lineColor, t);
+    if (A.draftColor && B.draftColor) S.draftColor = lerpHex(A.draftColor, B.draftColor, t);
+    if (presetCam && A.cam && B.cam) {
+      camera.position.fromArray(A.cam.map((v, i2) => lerp(v, B.cam[i2], t)));
+      if (A.camTarget && B.camTarget) controls.target.fromArray(A.camTarget.map((v, i2) => lerp(v, B.camTarget[i2], t)));
+    }
+    applyLook();
   }
 
   document.addEventListener('do93-stop-audio', e => { if (e.detail !== root) stopAudio(); });
@@ -763,29 +891,50 @@ export async function mountColoursplash(root, opts = {}) {
     fpsN++; fpsT += dt;
     if (fpsT >= 0.5) { fps = Math.round(fpsN/fpsT); fpsN=0; fpsT=0; const f=W('cs-st-fps'); if(f)f.textContent=fps; }
 
-    // Audio analysis
-    tickAudio();
+    // Audio
+    const bass = readBass();
+    if (aPlaying) audioHits(bass, t);
+    bassPrev = bass;
+
+    // Env routes
+    const eScale = routeEnv('envScale', bass, dt);
+    const eMorph = routeEnv('envMorph', bass, dt);
+    const eEcho  = routeEnv('envEcho',  bass, dt);
+
+    // Scale modulation
+    if (pivot && meshObj) {
+      const baseScale = S.scale;
+      pivot.scale.setScalar(baseScale * (1 + (AUD.envScale.amt > 0 ? eScale * AUD.envScale.amt * 0.5 : 0)));
+    }
+
+    // Env morph drive
+    const nF = filled().length;
+    if (aPlaying && AUD.envMorph.amt > 0 && nF >= 2) morphDirStep(eMorph * AUD.envMorph.amt * dt);
+
+    // Morph position chase
+    if (morphActive && nF >= 2) {
+      const kl = AUD.morphLag < 0.01 ? 1 : 1 - Math.exp(-dt / AUD.morphLag);
+      const prev = morphPos;
+      morphPos = lerp(morphPos, morphTarget, kl);
+      if (Math.abs(morphPos - prev) > 1e-5) applyMorph(morphPos);
+    }
 
     // Auto-rotate
-    if (S.autoRotate && pivot) pivot.rotation.y += S.rotSpeed * 0.01;
+    if (S.autoRotate && pivot) pivot.rotation.y += S.rotSpeed * dt;
 
-    // Color shift (time-based)
-    if (S.changeTime > 0) {
+    // Color shift (time-based, only when not morphing)
+    if (!morphActive && S.changeTime > 0) {
       mixT += dt / S.changeTime;
       if (mixT >= 1) { mixT=0; triggerColorShift(); }
-      meshMat.uniforms.uMix.value = Math.min(1, mixT);
+      else meshMat.uniforms.uMix.value = Math.min(1, mixT);
     }
     if (S.shiftRate > 0) {
       shiftAcc += dt * S.shiftRate;
       if (shiftAcc >= 1) { shiftAcc=0; rollShades(); colorA=colorB.slice(); setColors(colorA,colorA); }
     }
 
-    // Morph end
-    if (morphing) {
-      mixT += dt * 0.8;
-      if (mixT >= 1) { mixT=1; morphing=false; }
-      meshMat.uniforms.uMix.value = mixT;
-    }
+    // Echo with env-driven delay stretch
+    if (meshObj) tickEcho(dt, 1 + (AUD.envEcho.amt > 0 ? eEcho * AUD.envEcho.amt : 0));
 
     controls.update();
     renderer.render(scene, camera);
@@ -1103,7 +1252,6 @@ export async function mountColoursplash(root, opts = {}) {
     const audBody = [];
     const audDrop = document.createElement('div'); audDrop.className='audio-drop'; audDrop.textContent='Drop audio file';
     audDrop.addEventListener('click', () => W('cs-file-input').click());
-    root.addEventListener('do93-audio-loaded', () => { audDrop.textContent='Audio loaded'; audDrop.classList.add('loaded'); });
     audBody.push(audDrop);
 
     const playBtn = document.createElement('button'); playBtn.className='toggle-btn'; playBtn.textContent=aPlaying?'Stop':'Play';
@@ -1118,22 +1266,60 @@ export async function mountColoursplash(root, opts = {}) {
     });
     audBody.push(row('Playback', playBtn));
 
-    // Audio routes
-    const routeBody = document.createElement('div'); routeBody.className='route';
-    const makeMod = (label, key) => {
-      const r2 = document.createElement('div'); r2.className='c-row';
-      const l2 = document.createElement('span'); l2.className='c-lbl'; l2.textContent=label;
-      const sel = document.createElement('select');
-      [['—','off'],['Bass','bass'],['Mid','mid'],['Hi','hi'],['RMS','rms']].forEach(([n,v])=>{
-        const o=document.createElement('option'); o.value=v; o.textContent=n; sel.appendChild(o);
-      });
-      r2.appendChild(l2); r2.appendChild(sel); routeBody.appendChild(r2);
-    };
-    makeMod('→ Rotate','rotMod');
-    makeMod('→ Shift Rate','shiftMod');
-    makeMod('→ Scale','scaleMod');
-    audBody.push(row('Routes', routeBody));
+    // Audio route helper: creates THR + AMT sliders (+ RESP if respUsed)
+    function makeRoute(parent, key, label, amtMax, amtStep, amtFmt, thrUsed=true, respUsed=false) {
+      const sec2 = document.createElement('div'); sec2.className='c-row'; sec2.style.flexWrap='wrap';
+      const lbl2 = document.createElement('span'); lbl2.className='c-lbl'; lbl2.style.width='100%'; lbl2.textContent=label;
+      sec2.appendChild(lbl2);
+      const mkSl = (caption, get, set, min2, max2, step2, fmt2) => {
+        const wrap2 = document.createElement('div'); wrap2.className='c-row'; wrap2.style.paddingLeft='8px';
+        const l3 = document.createElement('span'); l3.className='c-lbl'; l3.textContent=caption; l3.style.minWidth='36px';
+        const sl2 = document.createElement('input'); sl2.type='range'; sl2.min=min2; sl2.max=max2; sl2.step=step2; sl2.value=get();
+        const v2 = document.createElement('span'); v2.className='c-val'; v2.textContent=fmt2(parseFloat(sl2.value));
+        sl2.oninput = () => { set(parseFloat(sl2.value)); v2.textContent=fmt2(parseFloat(sl2.value)); };
+        wrap2.appendChild(l3); wrap2.appendChild(sl2); wrap2.appendChild(v2); sec2.appendChild(wrap2);
+      };
+      const r = AUD[key];
+      if (thrUsed) mkSl('thr', ()=>r.thr, v=>{r.thr=v;}, 0, 1, 0.01, v=>v.toFixed(2));
+      mkSl('amt', ()=>r.amt, v=>{r.amt=v;}, 0, amtMax, amtStep, amtFmt);
+      if (respUsed) mkSl('resp', ()=>r.resp??0.5, v=>{r.resp=v;}, 0, 1, 0.01, v=>v.toFixed(2));
+      parent.appendChild(sec2);
+    }
 
+    const rb = document.createElement('div');
+    makeRoute(rb, 'hitRotate', 'Bass hit → rotate colours (steps)', 4, 1, v=>v<0.5?'off':Math.round(v).toString());
+    makeRoute(rb, 'hitShades', 'Bass hit → shuffle shades (chance)', 1, 0.01, v=>v<=0?'off':(v*100).toFixed(0)+'%');
+    makeRoute(rb, 'hitShift',  'Bass hit → face shifts (faces)', 40, 1, v=>v<0.5?'off':Math.round(v).toString());
+    makeRoute(rb, 'hitMorph',  'Bass hit → preset morph jump (presets)', 4, 0.05, v=>v<=0?'off':v.toFixed(2));
+    makeRoute(rb, 'envScale',  'Bass level → scale', 1, 0.01, v=>v<=0?'off':v.toFixed(2), true, true);
+    makeRoute(rb, 'envMorph',  'Bass level → morph speed (presets/s)', 20, 0.05, v=>v<=0?'off':v.toFixed(2), true, true);
+    makeRoute(rb, 'envEcho',   'Bass level → echo delay stretch', 4, 0.01, v=>v<=0?'off':v.toFixed(2), true, true);
+
+    // minGap, morphDir, morphLag
+    const mgRow = document.createElement('div'); mgRow.className='c-row';
+    const mgL = document.createElement('span'); mgL.className='c-lbl'; mgL.textContent='Min gap';
+    const mgSl = document.createElement('input'); mgSl.type='range'; mgSl.min=10; mgSl.max=1000; mgSl.step=5; mgSl.value=AUD.minGap;
+    const mgV = document.createElement('span'); mgV.className='c-val'; mgV.textContent=AUD.minGap+'ms';
+    mgSl.oninput = () => { AUD.minGap=parseFloat(mgSl.value); mgV.textContent=AUD.minGap+'ms'; };
+    mgRow.appendChild(mgL); mgRow.appendChild(mgSl); mgRow.appendChild(mgV); rb.appendChild(mgRow);
+
+    const mdRow = document.createElement('div'); mdRow.className='c-row';
+    const mdL = document.createElement('span'); mdL.className='c-lbl'; mdL.textContent='Morph dir';
+    const mdSel = document.createElement('select');
+    [['Forward','fwd'],['Backward','bwd'],['Ping-pong','ping']].forEach(([n,v])=>{
+      const o=document.createElement('option'); o.value=v; o.textContent=n; if(AUD.morphDir===v)o.selected=true; mdSel.appendChild(o);
+    });
+    mdSel.onchange = () => { AUD.morphDir=mdSel.value; };
+    mdRow.appendChild(mdL); mdRow.appendChild(mdSel); rb.appendChild(mdRow);
+
+    const mlRow = document.createElement('div'); mlRow.className='c-row';
+    const mlL = document.createElement('span'); mlL.className='c-lbl'; mlL.textContent='Morph lag';
+    const mlSl = document.createElement('input'); mlSl.type='range'; mlSl.min=0; mlSl.max=3; mlSl.step=0.05; mlSl.value=AUD.morphLag;
+    const mlV = document.createElement('span'); mlV.className='c-val'; mlV.textContent=AUD.morphLag.toFixed(2)+'s';
+    mlSl.oninput = () => { AUD.morphLag=parseFloat(mlSl.value); mlV.textContent=AUD.morphLag.toFixed(2)+'s'; };
+    mlRow.appendChild(mlL); mlRow.appendChild(mlSl); mlRow.appendChild(mlV); rb.appendChild(mlRow);
+
+    audBody.push(rb);
     body.appendChild(section('Audio', audBody, 'audio'));
 
     // ─ Presets section
@@ -1156,6 +1342,22 @@ export async function mountColoursplash(root, opts = {}) {
     pLabel.style.cssText='font-size:8px;color:#777;margin-top:2px;';
     pLabel.textContent='Click = recall · Shift+click = save';
     presBody.push(pLabel);
+
+    // Preset Camera toggle
+    const pcBtn = document.createElement('button');
+    pcBtn.className = 'toggle-btn' + (presetCam ? ' on' : '');
+    pcBtn.textContent = presetCam ? 'ON' : 'OFF';
+    pcBtn.setAttribute('id', 'cs-pcam-btn');
+    pcBtn.addEventListener('click', () => {
+      presetCam = !presetCam;
+      pcBtn.classList.toggle('on', presetCam);
+      pcBtn.textContent = presetCam ? 'ON' : 'OFF';
+      try { localStorage.setItem('do93.scroll.cs.presetCam', presetCam ? '1' : '0'); } catch(e) {}
+    });
+    const pcRow = document.createElement('div'); pcRow.className='c-row';
+    const pcLbl = document.createElement('span'); pcLbl.className='c-lbl'; pcLbl.textContent='Camera';
+    pcRow.appendChild(pcLbl); pcRow.appendChild(pcBtn);
+    presBody.push(pcRow);
 
     // Export/import
     const expBtn = document.createElement('button'); expBtn.className='toggle-btn'; expBtn.textContent='Export';
