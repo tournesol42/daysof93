@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v20
+// scroll/coloursplash.js  v21
 // Zone 2 — Coloursplash: coloured 3-D mesh with draft lines, audio, presets
 // export mountColoursplash(root, opts)
 
@@ -119,11 +119,24 @@ export async function mountColoursplash(root, opts = {}) {
   const pivot = new THREE.Group();
   scene.add(pivot);
 
+  function updateCameraForAspect() {
+    const aspect = camera.aspect;
+    // Fit by width on portrait: maintain the same horizontal angular coverage as aspect=1 at FOV=40
+    // hFOV_ref = 2*atan(tan(20°)*1) ≈ 36.9°; on portrait widen vFOV so hFOV stays ≥ hFOV_ref
+    const refHalfTanH = Math.tan(20 * Math.PI / 180); // = tan(vFOV/2) at aspect=1
+    if (aspect < 1) {
+      camera.fov = 2 * Math.atan(refHalfTanH / aspect) * 180 / Math.PI;
+    } else {
+      camera.fov = 40;
+    }
+    camera.updateProjectionMatrix();
+  }
+
   new ResizeObserver(() => {
     const w = wrap.clientWidth, h = wrap.clientHeight;
     if (!w || !h) return;
     camera.aspect = w / h;
-    camera.updateProjectionMatrix();
+    updateCameraForAspect();
     renderer.setSize(w, h);
     scheduleRaf();
   }).observe(wrap);
@@ -169,8 +182,8 @@ export async function mountColoursplash(root, opts = {}) {
   let conObj = null;
 
   // ── Camera presets ────────────────────────────────────────────────────────
-  let presetCam = false;
-  try { presetCam = localStorage.getItem('do93.scroll.cs.presetCam') === '1'; } catch(e) {}
+  let presetCam = true;
+  try { const _pc = localStorage.getItem('do93.scroll.cs.presetCam'); if (_pc !== null) presetCam = _pc === '1'; } catch(e) {}
 
   // ── Morph / presets ───────────────────────────────────────────────────────
   const presets = new Array(NSLOTS).fill(null);
@@ -384,7 +397,6 @@ export async function mountColoursplash(root, opts = {}) {
     if (!meshGeo || !S.lines) return;
     const edges = new THREE.EdgesGeometry(meshGeo, 15);
     linesObj = new THREE.LineSegments(edges, lineMat.clone());
-    linesObj.scale.copy(meshObj.scale);
     pivot.add(linesObj);
     applyLook();
   }
@@ -485,16 +497,15 @@ export async function mountColoursplash(root, opts = {}) {
       if (meshObj) { pivot.remove(meshObj); meshGeo.dispose(); meshObj = null; meshGeo = null; }
       clearEcho();
 
-      // Centre + normalise
+      // Centre + normalise by bounding sphere radius (matches source exactly)
       geo.computeBoundingBox();
       const box = geo.boundingBox;
       const center = new THREE.Vector3();
       box.getCenter(center);
       geo.translate(-center.x, -center.y, -center.z);
-      const size = new THREE.Vector3();
-      box.getSize(size);
-      const maxDim = Math.max(size.x, size.y, size.z);
-      const scale = maxDim > 0 ? 1.6 / maxDim : 1;
+      geo.computeBoundingSphere();
+      const r = (geo.boundingSphere && geo.boundingSphere.radius) || 1;
+      geo.scale(1 / r, 1 / r, 1 / r);
 
       meshGeo = geo;
       buildTopology(geo);
@@ -505,7 +516,6 @@ export async function mountColoursplash(root, opts = {}) {
       setColors(colorA, colorA);
 
       meshObj = new THREE.Mesh(geo, meshMat);
-      meshObj.scale.setScalar(scale * S.scale);
       pivot.add(meshObj);
 
       rebuildLines();
@@ -555,8 +565,8 @@ export async function mountColoursplash(root, opts = {}) {
     }
     // Shading
     meshMat.uniforms.uShade.value = S.shading;
-    // Mesh scale
-    if (meshObj) meshObj.scale.setScalar((meshObj.scale.x > 0 ? meshObj.scale.x / meshObj.scale.x : 1) * S.scale);
+    // Scale (via pivot, not meshObj — geometry is already normalised)
+    pivot.scale.setScalar(S.scale);
     scheduleRaf();
   }
 
@@ -1095,7 +1105,7 @@ export async function mountColoursplash(root, opts = {}) {
       if (['shading','changeTime','shiftRate','falloff'].includes(key)) meshMat.uniforms.uShade.value = S.shading;
       if (key==='areaSeed'||key==='nColors'||key==='falloff') { assignAreas(); colorA=colorB=S.colors.slice(0,S.nColors); setColors(colorA,colorA); }
       if (key==='shadeSeed'||key==='shadeRange') { rollShades(); colorA=colorB=S.colors.slice(0,S.nColors); setColors(colorA,colorA); }
-      if (key==='scale' && meshObj) meshObj.scale.setScalar(S.scale * (meshObj.scale.x / meshObj.scale.x));
+      if (key==='scale') pivot.scale.setScalar(S.scale);
       if (key==='lineOpacity' && linesObj) { linesObj.material.opacity=S.lineOpacity; linesObj.material.needsUpdate=true; }
       if (key==='conCount'||key==='conLength'||key==='conSeed'||key==='conOpacity'||key==='conMarks') rebuildConstruction();
       scheduleRaf();
