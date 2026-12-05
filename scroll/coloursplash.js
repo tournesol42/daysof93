@@ -1211,7 +1211,7 @@ export async function mountColoursplash(root, opts = {}) {
 
   // Apply background immediately so the zone isn't blank before mesh loads
   root.style.background = S.bg;
-  root.dispatchEvent(new CustomEvent('plyp-bg', { bubbles:true, detail:{ color:S.bg } }));
+  root.dispatchEvent(new CustomEvent('plyp-bg', { bubbles:true, detail: S.bg }));
 
   // Load session JSON then mesh
   if (opts.sessionUrl) {
