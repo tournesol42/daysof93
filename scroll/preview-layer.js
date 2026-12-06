@@ -1,5 +1,5 @@
-// scroll/preview-layer.js  v17
-// Base layer: perspective grid SVG + preview mesh renderer + base-layer console + keyboard shortcuts
+// scroll/preview-layer.js  v18
+// Base layer: perspective grid canvas (continuous scroll) + preview mesh renderer + base-layer console + keyboard shortcuts
 
 // @0.186/ (no .0) keeps the preview in its own importmap scope so LineMaterial.js
 // resolves 'three' → three.module.js (WebGL), not the engine's three.webgpu.js.
@@ -26,46 +26,156 @@ const GRID_L_DARK       = 0.10;
 let _lastBgHex   = null;
 let _lastGridHex = null;
 
-// ── Grid state (from most-in-view zone) ───────────────────────────────────────
-let _gridScale     = 1;
-let _gridLineWidth = 1;
+// ── Continuous grid canvas tunables ───────────────────────────────────────────
+const GRID_TUNABLE = {
+  parallax:     0.65,    // fraction of scroll speed the grid moves (0=static, 1=locks to page)
+  driftFreq1:   0.00048, // primary drift frequency (radians per scroll-px)
+  driftFreq2:   0.00019, // secondary (slower) drift frequency
+  seed:         3.7,     // phase seed for drift functions
+  spacingMin:   38,      // min base horizontal-line spacing (CSS px)
+  spacingMax:   85,      // max base horizontal-line spacing
+  horizonBase:  0.60,    // base horizon height as fraction of viewport height
+  horizonRange: 0.10,    // ±drift range for horizon height
+  vpXRange:     0.08,    // ±drift range for vanishing-point X (fraction of width)
+  tiltRange:    0.015,   // ±drift range for horizon tilt (radians)
+};
 
-// ── Grid drawing ──────────────────────────────────────────────────────────────
-function _daySeed() {
-  const d = new Date();
-  return d.getFullYear() * 1000 + Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 86400000);
+// ── Grid canvas state ─────────────────────────────────────────────────────────
+let _gridCanvas  = null;
+let _gridCtx     = null;
+let _gridScrollY = -1;
+let _gridDirty   = true;
+
+function _ensureGridCanvas() {
+  if (_gridCanvas) return;
+  _gridCanvas = document.createElement('canvas');
+  _gridCanvas.id = 'scroll-grid-canvas';
+  _gridCanvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;';
+  document.body.prepend(_gridCanvas);
+  _gridCtx = _gridCanvas.getContext('2d');
+  _gridDirty = true;
+  window.addEventListener('scroll', () => { _gridDirty = true; _scheduleRaf(); }, { passive: true });
 }
-function _seededRand(seed) { const x = Math.sin(seed) * 10000; return x - Math.floor(x); }
-const _SEED = _daySeed();
 
-function drawField(svg) {
-  document.documentElement.style.setProperty('--hair', _gridLineWidth + 'px');
-  const w = window.innerWidth, h = window.innerHeight;
-  svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
-  const camX    = (_seededRand(_SEED + 1) - 0.5) * 40;
-  const camTilt = (_seededRand(_SEED + 2) - 0.5) * 0.02;
-  const vpX = w * 0.5 + camX, vpY = h * 0.62;
-  let lines = '';
-  const _lScale = GRID_LINE_OPACITY / 0.18;
-  const nH = Math.max(2, Math.round(18 / _gridScale));
-  const nV = Math.max(2, Math.round(16 / _gridScale));
+// ── Smooth drift helper (sum of two harmonics, returns [-1, 1]) ───────────────
+function _gDrift(s, f, seed) {
+  return 0.6 * Math.sin(s * f + seed) + 0.4 * Math.sin(s * f * 1.618 + seed * 2.1);
+}
+
+// ── Lerp grid color between two hex strings ───────────────────────────────────
+function _lerpGridColor(h1, h2, t) {
+  if (!h1 || h1.length < 7) return h2 || '#ffffff';
+  if (!h2 || h2.length < 7) return h1;
+  if (t <= 0) return h1; if (t >= 1) return h2;
+  const r1=parseInt(h1.slice(1,3),16), g1=parseInt(h1.slice(3,5),16), b1=parseInt(h1.slice(5,7),16);
+  const r2=parseInt(h2.slice(1,3),16), g2=parseInt(h2.slice(3,5),16), b2=parseInt(h2.slice(5,7),16);
+  return 'rgb('+Math.round(r1+(r2-r1)*t)+','+Math.round(g1+(g2-g1)*t)+','+Math.round(b1+(b2-b1)*t)+')';
+}
+
+function _lerpZoneParam(t, key, def) {
+  const a = (_registeredZones[0] && _registeredZones[0].baseSettings[key]) ?? def;
+  const b = (_registeredZones[1] && _registeredZones[1].baseSettings[key]) ?? def;
+  return a + (b - a) * t;
+}
+
+// ── Main grid canvas draw ─────────────────────────────────────────────────────
+function _drawGridCanvas(scrollY) {
+  if (!_gridCanvas || !_gridCtx) return;
+  const dpr = Math.min(window.devicePixelRatio, 2);
+  const W = window.innerWidth, H = window.innerHeight;
+  const cw = Math.round(W * dpr), ch = Math.round(H * dpr);
+  if (_gridCanvas.width !== cw || _gridCanvas.height !== ch) {
+    _gridCanvas.width = cw; _gridCanvas.height = ch;
+  }
+  const ctx = _gridCtx;
+  ctx.clearRect(0, 0, _gridCanvas.width, _gridCanvas.height);
+  ctx.save();
+  ctx.scale(dpr, dpr);
+
+  // Zone blend: 0 = zone0 fully visible, 1 = zone1 fully visible
+  let blendT = 0;
+  if (_registeredZones.length >= 2) {
+    const z1 = _registeredZones[1];
+    if (z1._pageTop === undefined) z1._pageTop = z1.element.offsetTop;
+    const viewCenter = scrollY + H * 0.5;
+    blendT = Math.max(0, Math.min(1, (viewCenter - z1._pageTop) / H + 0.5));
+  }
+
+  // Per-zone lazy offset caching
+  for (const z of _registeredZones) {
+    if (z._pageTop === undefined) z._pageTop = z.element.offsetTop;
+    if (z._pageH === undefined)   z._pageH   = z.element.offsetHeight || H;
+  }
+
+  // Blended grid color
+  const c0 = (_registeredZones[0] && _registeredZones[0]._gridColor) || '#ffffff';
+  const c1 = (_registeredZones[1] && _registeredZones[1]._gridColor) || '#ffffff';
+  const gridColor = _lerpGridColor(c0, c1, blendT);
+
+  // Blended scale/lineWidth
+  const gridScale     = _lerpZoneParam(blendT, 'gridScale', 1);
+  const gridLineWidth = _lerpZoneParam(blendT, 'gridLineWidth', 1);
+
+  // Drifting grid params (deterministic function of scrollY)
+  const G = GRID_TUNABLE;
+  const s = scrollY;
+  const vpXFrac  = 0.5  + _gDrift(s, G.driftFreq1, G.seed)         * G.vpXRange;
+  const vpYFrac  = G.horizonBase + _gDrift(s, G.driftFreq1, G.seed + 1.3) * G.horizonRange;
+  const tilt     = _gDrift(s, G.driftFreq2, G.seed + 2.6)           * G.tiltRange;
+  const spacingN = (_gDrift(s, G.driftFreq2, G.seed + 0.7) * 0.5 + 0.5); // 0..1
+  const lineSpacing = G.spacingMin + spacingN * (G.spacingMax - G.spacingMin);
+
+  const vpX = W * Math.max(0.2, Math.min(0.8, vpXFrac));
+  const vpY = H * Math.max(0.35, Math.min(0.80, vpYFrac));
+
+  // Parallax phase: how many line-spacings we've scrolled
+  const rawPhase = (scrollY * G.parallax) / lineSpacing;
+  const phase = rawPhase - Math.floor(rawPhase);
+
+  const nH = Math.max(2, Math.round(18 / gridScale));
+  const nV = Math.max(2, Math.round(16 / gridScale));
+
+  ctx.lineWidth = gridLineWidth;
+  ctx.strokeStyle = gridColor;
+
+  // Horizontal lines (parallax: slide toward horizon as page scrolls down)
   for (let i = 0; i <= nH; i++) {
-    const t = i / nH, y = vpY + Math.pow(t, 1.8) * (h - vpY);
-    const op = Math.min(1, 0.34 * _lScale * (1 - t * 0.65)).toFixed(3);
-    lines += '<line x1="0" y1="' + y + '" x2="' + w + '" y2="' + y + '" stroke="var(--line)" stroke-width="var(--hair)" opacity="' + op + '"/>';
+    const t = (i + 1 - phase) / nH;
+    if (t <= 0 || t > 1.001) continue;
+    const tC = Math.min(t, 1);
+    const y = vpY + Math.pow(tC, 1.8) * (H - vpY);
+    ctx.globalAlpha = Math.min(1, 0.47 * (1 - tC * 0.65));
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
   }
+
+  // Vertical lines (radial from VP, static relative to viewport)
+  ctx.globalAlpha = GRID_LINE_OPACITY;
   for (let i = 0; i <= nV; i++) {
-    const x = (i / nV) * w;
-    lines += '<line x1="' + x + '" y1="' + h + '" x2="' + (vpX + (x - vpX) * 0.12) + '" y2="' + vpY + '" stroke="var(--line)" stroke-width="var(--hair)" opacity="' + GRID_LINE_OPACITY + '"/>';
+    const x = (i / nV) * W;
+    ctx.beginPath();
+    ctx.moveTo(x, H);
+    ctx.lineTo(vpX + (x - vpX) * 0.12, vpY);
+    ctx.stroke();
   }
-  const ay = Math.sin(camTilt);
-  lines += '<line x1="0" y1="' + vpY + '" x2="' + w + '" y2="' + (vpY + ay * w) + '" stroke="var(--axis-x)" stroke-width="var(--hair)" opacity="' + Math.min(1, 0.48 * _lScale).toFixed(2) + '"/>';
-  lines += '<line x1="' + vpX + '" y1="0" x2="' + vpX + '" y2="' + h + '" stroke="var(--axis-y)" stroke-width="var(--hair)" opacity="' + Math.min(1, 0.42 * _lScale).toFixed(2) + '"/>';
+
+  // Horizon axis (slightly tilted)
+  ctx.globalAlpha = 0.48;
+  ctx.beginPath();
+  ctx.moveTo(0, vpY); ctx.lineTo(W, vpY + Math.sin(tilt) * W);
+  ctx.stroke();
+
+  // Vertical axis
+  ctx.globalAlpha = 0.42;
+  ctx.beginPath(); ctx.moveTo(vpX, 0); ctx.lineTo(vpX, H); ctx.stroke();
+
+  // VP marker
   const r = 9;
-  lines += '<circle cx="' + vpX + '" cy="' + vpY + '" r="' + r + '" fill="none" stroke="var(--ink)" stroke-width="var(--hair)" stroke-dasharray="2 3" opacity="' + GRID_CROSS_OPACITY + '"/>';
-  lines += '<line x1="' + (vpX - r - 4) + '" y1="' + vpY + '" x2="' + (vpX + r + 4) + '" y2="' + vpY + '" stroke="var(--ink)" stroke-width="var(--hair)" opacity="' + GRID_CROSS_OPACITY + '"/>';
-  lines += '<line x1="' + vpX + '" y1="' + (vpY - r - 4) + '" x2="' + vpX + '" y2="' + (vpY + r + 4) + '" stroke="var(--ink)" stroke-width="var(--hair)" opacity="' + GRID_CROSS_OPACITY + '"/>';
-  svg.innerHTML = lines;
+  ctx.globalAlpha = GRID_CROSS_OPACITY;
+  ctx.beginPath(); ctx.arc(vpX, vpY, r, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(vpX - r - 4, vpY); ctx.lineTo(vpX + r + 4, vpY); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(vpX, vpY - r - 4); ctx.lineTo(vpX, vpY + r + 4); ctx.stroke();
+
+  ctx.restore();
 }
 
 // ── Grid colour helpers ───────────────────────────────────────────────────────
@@ -100,10 +210,8 @@ function _hexLuminance(hex) {
   return 0.2126*lin(r) + 0.7152*lin(g) + 0.0722*lin(b);
 }
 
-function _applyGridColor(bgHex) {
-  if (!bgHex || bgHex.length < 7) return;
-  if (bgHex === _lastBgHex) return;
-  _lastBgHex = bgHex;
+function _computeGridColor(bgHex) {
+  if (!bgHex || bgHex.length < 7) return '#ffffff';
   const rr = parseInt(bgHex.slice(1,3),16);
   const gg = parseInt(bgHex.slice(3,5),16);
   const bb = parseInt(bgHex.slice(5,7),16);
@@ -112,15 +220,20 @@ function _applyGridColor(bgHex) {
   const gridH = (bgH + 0.5) % 1.0;
   const gridS = bgS < GRID_GREY_SAT ? 0 : bgS;
   const goLight = bgLum <= 0.18;
-  let gridHex;
-  if (gridS === 0) {
-    gridHex = goLight ? '#ffffff' : '#000000';
-  } else {
-    gridHex = _hslToHex(gridH, gridS, goLight ? GRID_L_LIGHT : GRID_L_DARK);
-    if (_wcag(bgLum, _hexLuminance(gridHex)) < GRID_MIN_CONTRAST) gridHex = goLight ? '#ffffff' : '#000000';
-  }
+  if (gridS === 0) return goLight ? '#ffffff' : '#000000';
+  let gridHex = _hslToHex(gridH, gridS, goLight ? GRID_L_LIGHT : GRID_L_DARK);
+  if (_wcag(bgLum, _hexLuminance(gridHex)) < GRID_MIN_CONTRAST) gridHex = goLight ? '#ffffff' : '#000000';
+  return gridHex;
+}
+
+function _applyGridColor(bgHex) {
+  if (!bgHex || bgHex.length < 7) return;
+  if (bgHex === _lastBgHex) return;
+  _lastBgHex = bgHex;
+  const gridHex = _computeGridColor(bgHex);
   if (gridHex === _lastGridHex) return;
   _lastGridHex = gridHex;
+  // Keep CSS vars for any other consumers; grid canvas uses _computeGridColor directly
   const root = document.documentElement;
   root.style.setProperty('--line',   gridHex);
   root.style.setProperty('--axis-x', gridHex);
@@ -151,7 +264,7 @@ async function _ensureRenderer() {
   document.body.prepend(canvas);
 
   _renderer = new _THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'low-power' });
-  _renderer.setPixelRatio(window.devicePixelRatio);
+  _renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   _renderer.setSize(window.innerWidth, window.innerHeight);
   _renderer.autoClear = false;
   _renderer.setScissorTest(true);
@@ -159,17 +272,19 @@ async function _ensureRenderer() {
 
   window.addEventListener('resize', () => {
     _renderer.setSize(window.innerWidth, window.innerHeight);
+    // Invalidate cached zone positions (offsetTop changes on resize)
+    for (const z of _registeredZones) { z._pageTop = undefined; z._pageH = undefined; }
     for (const z of _registeredZones) {
       if (z.camera) { z.camera.aspect = window.innerWidth / window.innerHeight; z.camera.updateProjectionMatrix(); }
       if (z.lineMaterial) { z.lineMaterial.resolution.set(window.innerWidth, window.innerHeight); z.lineMaterial.needsUpdate = true; }
-      if (z.svg) drawField(z.svg);
     }
+    _gridDirty = true;
   });
   document.addEventListener('visibilitychange', () => { _tabHidden = document.hidden; if (!_tabHidden) _scheduleRaf(); });
 }
 
 function _scheduleRaf() {
-  if (_rafId || _tabHidden || !_renderer) return;
+  if (_rafId || _tabHidden) return;
   _rafId = requestAnimationFrame(_frame);
 }
 
@@ -179,34 +294,48 @@ function _frame(now) {
   const dt = Math.min((now - _lastNow) / 1000, 0.1);
   _lastNow = now;
 
-  _renderer.clear();
-  let needsMore = false;
-
-  for (const z of _registeredZones) {
-    if (!z.ready || z.engineMounted || !z.inView) continue;
-    needsMore = true;
-    if (z.pivotGroup) {
-      z.axisTime += dt * PREVIEW_AXIS_DRIFT;
-      const at = z.axisTime;
-      const ax = Math.sin(at * 0.7), ay = Math.sin(at * 1.0 + 1.2), az = Math.sin(at * 0.4 + 2.5);
-      const len = Math.sqrt(ax*ax + ay*ay + az*az) || 1;
-      if (!_qScratch) { _qScratch = new _THREE.Quaternion(); _vScratch = new _THREE.Vector3(); }
-      _vScratch.set(ax/len, ay/len, az/len);
-      const _sr = Math.sin(2*Math.PI*now/7000) + Math.sin(2*Math.PI*now/13000) + Math.sin(2*Math.PI*now/23000);
-      const _sn = Math.pow((_sr + 3) / 6, PREVIEW_SPEED_CURVE);
-      const _sm = PREVIEW_SPEED_MIN + _sn * (PREVIEW_SPEED_MAX - PREVIEW_SPEED_MIN);
-      _qScratch.setFromAxisAngle(_vScratch, PREVIEW_SPEED * _sm * dt);
-      z.pivotGroup.quaternion.premultiply(_qScratch);
-    }
-
-    const rect = z.element.getBoundingClientRect();
-    const sy = window.innerHeight - rect.bottom;
-    _renderer.setScissor(rect.left, sy, rect.width, rect.height);
-    _renderer.setViewport(rect.left, sy, rect.width, rect.height);
-    _renderer.render(z.scene, z.camera);
+  // Grid canvas: redraw when dirty (scroll, resize, settings change)
+  const scrollY = window.scrollY;
+  if (_gridCanvas && _gridCtx && (_gridDirty || scrollY !== _gridScrollY)) {
+    _drawGridCanvas(scrollY);
+    _gridScrollY = scrollY;
+    _gridDirty = false;
   }
 
-  if (needsMore) _scheduleRaf();
+  if (_renderer) {
+    _renderer.clear();
+    let needsMore = false;
+
+    for (const z of _registeredZones) {
+      if (!z.ready || z.engineMounted || !z.inView) continue;
+      needsMore = true;
+      if (z.pivotGroup) {
+        z.axisTime += dt * PREVIEW_AXIS_DRIFT;
+        const at = z.axisTime;
+        const ax = Math.sin(at * 0.7), ay = Math.sin(at * 1.0 + 1.2), az = Math.sin(at * 0.4 + 2.5);
+        const len = Math.sqrt(ax*ax + ay*ay + az*az) || 1;
+        if (!_qScratch) { _qScratch = new _THREE.Quaternion(); _vScratch = new _THREE.Vector3(); }
+        _vScratch.set(ax/len, ay/len, az/len);
+        const _sr = Math.sin(2*Math.PI*now/7000) + Math.sin(2*Math.PI*now/13000) + Math.sin(2*Math.PI*now/23000);
+        const _sn = Math.pow((_sr + 3) / 6, PREVIEW_SPEED_CURVE);
+        const _sm = PREVIEW_SPEED_MIN + _sn * (PREVIEW_SPEED_MAX - PREVIEW_SPEED_MIN);
+        _qScratch.setFromAxisAngle(_vScratch, PREVIEW_SPEED * _sm * dt);
+        z.pivotGroup.quaternion.premultiply(_qScratch);
+      }
+
+      // Use cached page position to avoid getBoundingClientRect layout reads
+      if (z._pageTop === undefined) z._pageTop = z.element.offsetTop;
+      if (z._pageH   === undefined) z._pageH   = z.element.offsetHeight || window.innerHeight;
+      const rectTop    = z._pageTop - scrollY;
+      const rectHeight = z._pageH;
+      const scissorY   = window.innerHeight - (rectTop + rectHeight);
+      _renderer.setScissor(0, scissorY, window.innerWidth, rectHeight);
+      _renderer.setViewport(0, scissorY, window.innerWidth, rectHeight);
+      _renderer.render(z.scene, z.camera);
+    }
+
+    if (needsMore) _scheduleRaf();
+  }
 }
 
 // ── LocalStorage helpers ──────────────────────────────────────────────────────
@@ -227,14 +356,14 @@ function _updateMostInView() {
 
 function _applyGridFromZone(z) {
   if (!z) return;
-  _gridScale     = z.baseSettings.gridScale     || 1;
-  _gridLineWidth = z.baseSettings.gridLineWidth || 1;
-  if (z.svg) drawField(z.svg);
   _applyGridColor(z.baseSettings.bgColor || '#0A0A0A');
+  _gridDirty = true; _scheduleRaf();
 }
 
 // ── Zone setup ────────────────────────────────────────────────────────────────
 async function _setupZone(cfg) {
+  _ensureGridCanvas();
+
   const zoneId = cfg.element.dataset.zone || cfg.element.id || 'zone-0';
   const bl = cfg.baseLayer || {};
   const baseDefaults = {
@@ -248,11 +377,6 @@ async function _setupZone(cfg) {
   const saved    = _lsLoad(zoneId);
   const settings = saved ? { ...baseDefaults, ...saved } : { ...baseDefaults };
 
-  const zoneSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  zoneSvg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
-  zoneSvg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;';
-  cfg.element.appendChild(zoneSvg);
-
   const z = {
     element:       cfg.element,
     zoneId,
@@ -263,7 +387,9 @@ async function _setupZone(cfg) {
     forceWebGL:    cfg.forceWebGL,
     baseDefaults,
     baseSettings:  settings,
-    svg:           zoneSvg,
+    _gridColor:    _computeGridColor(settings.bgColor),
+    _pageTop:      undefined,
+    _pageH:        undefined,
     scene:         null,
     camera:        null,
     pivotGroup:    null,
@@ -283,10 +409,12 @@ async function _setupZone(cfg) {
   // Apply bg immediately — synchronous, before any async that could fail
   z.element.style.background = settings.bgColor;
   _applyGridColor(settings.bgColor);
-  drawField(zoneSvg);
+  _gridDirty = true;
   z.element.addEventListener('plyp-bg', ev => {
     z.element.style.background = ev.detail;
+    z._gridColor = _computeGridColor(ev.detail);
     _applyGridColor(ev.detail);
+    _gridDirty = true; _scheduleRaf();
   });
 
   // Tap → engine and IntersectionObserver registered HERE so they work even if preview fails
@@ -397,12 +525,12 @@ function _applySettings(z, patch) {
   if (patch.bgColor !== undefined) {
     z.element.style.background = patch.bgColor;
     _lastBgHex = null; // force grid colour recompute
+    z._gridColor = _computeGridColor(patch.bgColor);
     _applyGridColor(patch.bgColor);
+    _gridDirty = true;
   }
-  if ((patch.gridScale !== undefined || patch.gridLineWidth !== undefined) && z === _mostInViewZone) {
-    _gridScale     = z.baseSettings.gridScale     || 1;
-    _gridLineWidth = z.baseSettings.gridLineWidth || 1;
-    if (z.svg) drawField(z.svg);
+  if (patch.gridScale !== undefined || patch.gridLineWidth !== undefined) {
+    _gridDirty = true;
   }
   if (!z.engineMounted) _scheduleRaf();
 }

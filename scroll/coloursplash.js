@@ -95,7 +95,7 @@ export async function mountColoursplash(root, opts = {}) {
 
   // ── Renderer / scene / camera ────────────────────────────────────────────────
   const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
-  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(wrap.clientWidth||800, wrap.clientHeight||600);
   renderer.setClearColor(0x000000, 0);
   renderer.domElement.style.cssText = 'display:block;position:absolute;inset:0;width:100%!important;height:100%!important;touch-action:pan-y;';
