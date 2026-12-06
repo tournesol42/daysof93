@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v23
+// scroll/coloursplash.js  v24
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -738,7 +738,7 @@ export async function mountColoursplash(root, opts = {}) {
   document.addEventListener('do93-stop-audio',e=>{if(e.detail!==root&&!_audioStarting) stopAudio();});
 
   // ── Presets + morph ──────────────────────────────────────────────────────────
-  let presetCam=true;
+  let presetCam=false;
   try{const _pc=localStorage.getItem('do93.scroll.cs.presetCam'); if(_pc!==null) presetCam=_pc==='1';}catch(e){}
   const PRESET_KEY='do93.scroll.cs.presets';
   const SEC_KEY='do93.scroll.cs.sections';
