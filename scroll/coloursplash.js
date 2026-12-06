@@ -111,6 +111,7 @@ export async function mountColoursplash(root, opts = {}) {
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.enabled = false; // enabled only while console is open
+  renderer.domElement.style.touchAction = 'pan-y'; // OrbitControls sets none; override back
 
   const pivot = new THREE.Group();
   scene.add(pivot);
