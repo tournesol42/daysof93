@@ -572,7 +572,7 @@ export async function mountColoursplash(root, opts = {}) {
   // ── Look (zone: sets root bg + dispatches plyp-bg) ──────────────────────────
   function applyLook(){
     root.style.background=S.bg;
-    root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:{bg:S.bg}}));
+    root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:S.bg}));
     uniforms.uShade.value=S.shading;
     lineMat.color.set(S.lineColor); lineMat.opacity=S.lineOpacity; if(linesObj) linesObj.visible=S.lines;
     pivot.scale.setScalar(S.scale);
