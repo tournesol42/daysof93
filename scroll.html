@@ -187,7 +187,9 @@ initPreviewLayer([
     consoleEvent:  'cs-toggle-console',
     engineLoader:  (el, audioCtx) => el.dispatchEvent(new CustomEvent('cs-start-audio', { detail: audioCtx })),
     baseLayer: {
-      bgColor: '#E9E5D8',
+      bgColor:       '#E9E5D8',
+      gridScale:     1.10,
+      gridLineWidth: 0.5,
     },
   },
   ..._tzCfg,
