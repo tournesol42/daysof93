@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v25
+// scroll/coloursplash.js  v26
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -741,6 +741,7 @@ export async function mountColoursplash(root, opts = {}) {
   // ── Preset camera — distance log-lerp + quaternion slerp (no zoom swing, no flip) ──
   const _cA={p:new THREE.Vector3(),t:new THREE.Vector3(),q:new THREE.Quaternion()},_cB={p:new THREE.Vector3(),t:new THREE.Vector3(),q:new THREE.Quaternion()};
   const _m4=new THREE.Matrix4(),_dA=new THREE.Vector3(),_dB=new THREE.Vector3(),_qd=new THREE.Quaternion(),_qI=new THREE.Quaternion();
+  const _qF=new THREE.Quaternion(),_qT=new THREE.Quaternion(),_qR=new THREE.Quaternion(),_zAx=new THREE.Vector3(0,0,1);
   let camDriven=false;
   function camOf(P,out){
     out.p.fromArray(P.cam); out.t.fromArray(P.camTarget||[0,0,0]);
@@ -758,7 +759,12 @@ export async function mountColoursplash(root, opts = {}) {
     _qd.setFromUnitVectors(_dA,_dB); _qI.identity().slerp(_qd,t);
     const dir=_dA.clone().applyQuaternion(_qI);
     controls.target.copy(tgt); camera.position.copy(tgt).addScaledVector(dir,dist);
-    camera.quaternion.copy(_cA.q).slerp(_cB.q,t);
+    // orientation: carry A's view along the arc, then blend only the roll towards B
+    _qF.copy(_qd).multiply(_cA.q);
+    _qT.copy(_qF).invert().multiply(_cB.q);
+    let roll=2*Math.atan2(_qT.z,_qT.w); if(roll>Math.PI) roll-=2*Math.PI; if(roll<-Math.PI) roll+=2*Math.PI;
+    _qR.setFromAxisAngle(_zAx,roll*t);
+    camera.quaternion.copy(_qI).multiply(_cA.q).multiply(_qR);
     camDriven=true;
   }
   function setCamPreset(P){camOf(P,_cA); controls.target.copy(_cA.t); camera.position.copy(_cA.p); camera.quaternion.copy(_cA.q); camDriven=true;}
