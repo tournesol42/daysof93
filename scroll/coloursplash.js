@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v24
+// scroll/coloursplash.js  v25
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -738,7 +738,32 @@ export async function mountColoursplash(root, opts = {}) {
   document.addEventListener('do93-stop-audio',e=>{if(e.detail!==root&&!_audioStarting) stopAudio();});
 
   // ── Presets + morph ──────────────────────────────────────────────────────────
-  let presetCam=false;
+  // ── Preset camera — distance log-lerp + quaternion slerp (no zoom swing, no flip) ──
+  const _cA={p:new THREE.Vector3(),t:new THREE.Vector3(),q:new THREE.Quaternion()},_cB={p:new THREE.Vector3(),t:new THREE.Vector3(),q:new THREE.Quaternion()};
+  const _m4=new THREE.Matrix4(),_dA=new THREE.Vector3(),_dB=new THREE.Vector3(),_qd=new THREE.Quaternion(),_qI=new THREE.Quaternion();
+  let camDriven=false;
+  function camOf(P,out){
+    out.p.fromArray(P.cam); out.t.fromArray(P.camTarget||[0,0,0]);
+    if(P.camQuat) out.q.fromArray(P.camQuat);
+    else{_m4.lookAt(out.p,out.t,camera.up); out.q.setFromRotationMatrix(_m4);}
+    return out;
+  }
+  function setCamBetween(A,B,t){
+    camOf(A,_cA); camOf(B,_cB);
+    const tgt=_cA.t.clone().lerp(_cB.t,t);
+    _dA.subVectors(_cA.p,_cA.t); _dB.subVectors(_cB.p,_cB.t);
+    const la=Math.max(1e-4,_dA.length()),lb=Math.max(1e-4,_dB.length());
+    const dist=Math.exp(lerp(Math.log(la),Math.log(lb),t));
+    _dA.divideScalar(la); _dB.divideScalar(lb);
+    _qd.setFromUnitVectors(_dA,_dB); _qI.identity().slerp(_qd,t);
+    const dir=_dA.clone().applyQuaternion(_qI);
+    controls.target.copy(tgt); camera.position.copy(tgt).addScaledVector(dir,dist);
+    camera.quaternion.copy(_cA.q).slerp(_cB.q,t);
+    camDriven=true;
+  }
+  function setCamPreset(P){camOf(P,_cA); controls.target.copy(_cA.t); camera.position.copy(_cA.p); camera.quaternion.copy(_cA.q); camDriven=true;}
+
+  let presetCam=true;
   try{const _pc=localStorage.getItem('do93.scroll.cs.presetCam'); if(_pc!==null) presetCam=_pc==='1';}catch(e){}
   const PRESET_KEY='do93.scroll.cs.presets';
   const SEC_KEY='do93.scroll.cs.sections';
@@ -746,13 +771,13 @@ export async function mountColoursplash(root, opts = {}) {
   let storeMode=false,curPreset=-1;
   let morphPair='';
   function capture(){
-    return{...JSON.parse(JSON.stringify(S)),hitMorph:{thr:AUD.hitMorph.thr,amt:AUD.hitMorph.amt},shape:offs?Array.from(offs,v=>Math.round(v*1e4)/1e4):null,cam:camera.position.toArray(),camTarget:controls.target.toArray()};
+    return{...JSON.parse(JSON.stringify(S)),hitMorph:{thr:AUD.hitMorph.thr,amt:AUD.hitMorph.amt},shape:offs?Array.from(offs,v=>Math.round(v*1e4)/1e4):null,cam:camera.position.toArray(),camTarget:controls.target.toArray(),camQuat:camera.quaternion.toArray()};
   }
   function shapeFits(p){return p&&p.shape&&offs&&p.shape.length===offs.length;}
   function recall(p){
     const prevArea=S.areaSeed,prevN=S.nColors,prevShade=S.shadeSeed,prevCon=S.conSeed,prevParts=S.echoParts,prevF=S.fEchoParts+'|'+S.fEchoAmount+'|'+S.fEchoSeed;
     for(const k of Object.keys(DEFAULTS)) if(p[k]!==undefined) S[k]=JSON.parse(JSON.stringify(p[k]));
-    if(presetCam&&p.cam){camera.position.fromArray(p.cam); if(p.camTarget) controls.target.fromArray(p.camTarget);}
+    if(presetCam&&p.cam) setCamPreset(p);
     if(geo){
       if(S.areaSeed!==prevArea||S.nColors!==prevN) assignAreas();
       if(S.shadeSeed!==prevShade) rollShades(S.shadeSeed);
@@ -787,7 +812,7 @@ export async function mountColoursplash(root, opts = {}) {
     S.bg=lerpHex(A.bg,B.bg,t); S.lineColor=lerpHex(A.lineColor,B.lineColor,t);
     if(A.draftColor&&B.draftColor) S.draftColor=lerpHex(A.draftColor,B.draftColor,t);
     if(shapeFits(A)&&shapeFits(B)){for(let i=0;i<offs.length;i++) offs[i]=lerp(A.shape[i],B.shape[i],t); shapeDirty=true;}
-    if(presetCam&&A.cam&&B.cam){camera.position.fromArray(A.cam.map((v,i)=>lerp(v,B.cam[i],t))); controls.target.fromArray(A.camTarget.map((v,i)=>lerp(v,B.camTarget[i],t)));}
+    if(presetCam&&A.cam&&B.cam) setCamBetween(A,B,t);
     applyLook();
   }
   function savePresetsLocal(){try{localStorage.setItem(PRESET_KEY,JSON.stringify(presets));}catch(e){} morphCache.clear();morphPair='';}
@@ -1073,7 +1098,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(computeFaceCentersSoon&&!drag){computeFaceCenters();computeFaceCentersSoon=false;}
     if(linesDirty) rebuildLines();
     if(S.autoRotate&&!drag) pivot.rotation.y+=S.rotSpeed*dt;
-    controls.update();
+    if(camDriven) camDriven=false; else controls.update();
     if(geo){recordHistory(now);const dm=1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0);updateEchoes(now,dm);updateFaceEchoes(now,dm);updateCon();}
     renderer.render(scene,camera);
     fpsAcc+=dt;fpsN++;
