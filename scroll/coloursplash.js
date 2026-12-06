@@ -1,51 +1,49 @@
-// scroll/coloursplash.js  v21
-// Zone 2 — Coloursplash: coloured 3-D mesh with draft lines, audio, presets
+// scroll/coloursplash.js  v22
+// 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
+// Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
 
-const THREE_URL   = 'https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js';
-const ADDONS      = 'https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/';
-const PRESET_KEY  = 'do93.scroll.cs.presets';
-const SEC_KEY     = 'do93.scroll.cs.sections';
+const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js';
+const ADDONS    = 'https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/';
 const MAXC = 8, NSLOTS = 20;
+const MAX_TAPS = 16;
+const CON_MAX = 40, CON_SEGS = 8000;
 
-// ── OKLCH helpers ────────────────────────────────────────────────────────────
+// ── OKLCH helpers (ported verbatim from source) ─────────────────────────────
 function hexToOklch(hex) {
   hex = hex.replace('#','');
-  const r = parseInt(hex.slice(0,2),16)/255, g = parseInt(hex.slice(2,4),16)/255, b = parseInt(hex.slice(4,6),16)/255;
-  const lr = r<=0.04045?r/12.92:Math.pow((r+0.055)/1.055,2.4);
-  const lg = g<=0.04045?g/12.92:Math.pow((g+0.055)/1.055,2.4);
-  const lb = b<=0.04045?b/12.92:Math.pow((b+0.055)/1.055,2.4);
-  const X=0.4122214708*lr+0.5363325363*lg+0.0514459929*lb;
-  const Y=0.2119034982*lr+0.6806995451*lg+0.1073969566*lb;
-  const Z=0.0883024619*lr+0.2817188376*lg+0.6299787005*lb;
-  const l=Math.cbrt(X),m=Math.cbrt(Y),s=Math.cbrt(Z);
-  const L=0.2104542553*l+0.7936177850*m-0.0040720468*s;
-  const a=1.9779984951*l-2.4285922050*m+0.4505937099*s;
-  const bb=-0.0259040371*l+0.7827717662*m-0.8068957660*s;
-  const C=Math.sqrt(a*a+bb*bb), H=Math.atan2(bb,a)*180/Math.PI;
-  return {L,C,H:(H<0?H+360:H)};
+  const toL = c => { c /= 255; return c <= 0.04045 ? c/12.92 : Math.pow((c+0.055)/1.055, 2.4); };
+  const r = toL(parseInt(hex.slice(0,2),16));
+  const g = toL(parseInt(hex.slice(2,4),16));
+  const b = toL(parseInt(hex.slice(4,6),16));
+  const lc = Math.cbrt(0.4122214708*r+0.5363325363*g+0.0514459929*b);
+  const mc = Math.cbrt(0.2119034982*r+0.6806995451*g+0.1073969566*b);
+  const sc = Math.cbrt(0.0883024619*r+0.2817188376*g+0.6299787005*b);
+  const L = 0.2104542553*lc+0.7936177850*mc-0.0040720468*sc;
+  const A = 1.9779984951*lc-2.4285922050*mc+0.4505937099*sc;
+  const B = -0.0259040371*lc+0.7827717662*mc-0.8068957660*sc;
+  return [L, Math.hypot(A,B), Math.atan2(B,A)*180/Math.PI];
 }
-function oklchToLin(L,C,H) {
-  const h2=H*Math.PI/180, a=C*Math.cos(h2), b=C*Math.sin(h2);
-  const l=(L+0.3963377774*a+0.2158037573*b)**3;
-  const m=(L-0.1055613458*a-0.0638541728*b)**3;
-  const s=(L-0.0894841775*a-1.2914855480*b)**3;
-  const R=+4.0767416621*l-3.3077115913*m+0.2309699292*s;
-  const G=-1.2684380046*l+2.6097574011*m-0.3413193965*s;
-  const B=-0.0041960863*l-0.7034186147*m+1.7076147010*s;
-  const lin2srgb=x=>x<=0.0031308?12.92*x:1.055*Math.pow(Math.max(0,x),1/2.4)-0.055;
-  const ri=Math.round(Math.max(0,Math.min(255,lin2srgb(R)*255)));
-  const gi=Math.round(Math.max(0,Math.min(255,lin2srgb(G)*255)));
-  const bi=Math.round(Math.max(0,Math.min(255,lin2srgb(B)*255)));
-  return '#'+[ri,gi,bi].map(x=>x.toString(16).padStart(2,'0')).join('');
-}
-function hexToRgb01(h){h=h.replace('#','');return[parseInt(h.slice(0,2),16)/255,parseInt(h.slice(2,4),16)/255,parseInt(h.slice(4,6),16)/255];}
 
-// seeded rng
-function mkRng(seed){let s=seed^0x9e3779b9;return()=>{s=(s^(s>>>16))*0x45d9f3b;s=(s^(s>>>16))*0x45d9f3b;s^=(s>>>16);return(s>>>0)/4294967296;};}
+function oklchToLin(L, C, h) {
+  for (let i = 0; i < 40; i++) {
+    const a = C*Math.cos(h*Math.PI/180), b = C*Math.sin(h*Math.PI/180);
+    const l = (L+0.3963377774*a+0.2158037573*b)**3;
+    const m = (L-0.1055613458*a-0.0638541728*b)**3;
+    const s = (L-0.0894841775*a-1.2914855480*b)**3;
+    const R =  4.0767416621*l-3.3077115913*m+0.2309699292*s;
+    const G = -1.2684380046*l+2.6097574011*m-0.3413193965*s;
+    const B = -0.0041960863*l-0.7034186147*m+1.7076147010*s;
+    if ((R>=-0.0001&&R<=1.0001&&G>=-0.0001&&G<=1.0001&&B>=-0.0001&&B<=1.0001)||C<=0.001)
+      return [Math.max(0,Math.min(1,R)), Math.max(0,Math.min(1,G)), Math.max(0,Math.min(1,B))];
+    C *= 0.92;
+  }
+  return [L, L, L];
+}
 
 export async function mountColoursplash(root, opts = {}) {
-  // ── DOM setup ────────────────────────────────────────────────────────────────
+
+  // ── DOM ─────────────────────────────────────────────────────────────────────
   root.classList.add('cs-zone');
   const wrap = document.createElement('div');
   wrap.className = 'cs-wrap';
@@ -62,31 +60,28 @@ export async function mountColoursplash(root, opts = {}) {
         <span>FPS <b id="cs-st-fps">0</b></span>
       </div>
     </div>
-    <div id="cs-hint" class="cs-hint">Tap to play · Z = console</div>
-    <div id="cs-drop-overlay" class="cs-drop-overlay">Drop GLB or audio</div>
-    <input type="file" id="cs-file-input" accept=".glb,.gltf,.obj,.mp3,.wav,.ogg,.m4a,.aif,.aiff" multiple style="display:none">
+    <div id="cs-hint" class="cs-hint">Tap to play · Z = console · Shift+drag = shape</div>
     <input type="file" id="cs-preset-input" accept=".json" style="display:none">
   `;
   const W = id => wrap.querySelector('#' + id);
   const body = W('cs-console-body');
+  let consoleOpen = false;
 
-  // ── Three.js imports (plain WebGL via direct URL) ─────────────────────────
+  // ── Three.js imports ────────────────────────────────────────────────────────
   const THREE = await import(THREE_URL);
   const [
     { OrbitControls },
     { GLTFLoader },
     { DRACOLoader },
-    { OBJLoader },
     { mergeGeometries },
   ] = await Promise.all([
     import(ADDONS + 'controls/OrbitControls.js'),
     import(ADDONS + 'loaders/GLTFLoader.js'),
     import(ADDONS + 'loaders/DRACOLoader.js'),
-    import(ADDONS + 'loaders/OBJLoader.js'),
     import(ADDONS + 'utils/BufferGeometryUtils.js'),
   ]);
 
-  // ── DEFAULTS / State ──────────────────────────────────────────────────────
+  // ── DEFAULTS ────────────────────────────────────────────────────────────────
   const DEFAULTS = {
     colors:['#3DAA5C','#E5505A','#F5C518','#F0B070','#F2A0AA','#A9A27E','#8FBF7A','#5B8DB8'],
     nColors:7, areaSeed:93, shadeSeed:7, shadeRange:0.5, hueDrift:0.25, edgeMix:0.12,
@@ -98,10 +93,10 @@ export async function mountColoursplash(root, opts = {}) {
   };
   const S = JSON.parse(JSON.stringify(DEFAULTS));
 
-  // ── Renderer / scene / camera ─────────────────────────────────────────────
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  // ── Renderer / scene / camera ────────────────────────────────────────────────
+  const renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
   renderer.setPixelRatio(window.devicePixelRatio);
-  renderer.setSize(wrap.clientWidth || 800, wrap.clientHeight || 600);
+  renderer.setSize(wrap.clientWidth||800, wrap.clientHeight||600);
   renderer.setClearColor(0x000000, 0);
   renderer.domElement.style.cssText = 'display:block;position:absolute;inset:0;width:100%!important;height:100%!important;touch-action:none;';
   wrap.insertBefore(renderer.domElement, wrap.firstChild);
@@ -121,34 +116,29 @@ export async function mountColoursplash(root, opts = {}) {
 
   function updateCameraForAspect() {
     const aspect = camera.aspect;
-    // Fit by width on portrait: maintain the same horizontal angular coverage as aspect=1 at FOV=40
-    // hFOV_ref = 2*atan(tan(20°)*1) ≈ 36.9°; on portrait widen vFOV so hFOV stays ≥ hFOV_ref
-    const refHalfTanH = Math.tan(20 * Math.PI / 180); // = tan(vFOV/2) at aspect=1
-    if (aspect < 1) {
-      camera.fov = 2 * Math.atan(refHalfTanH / aspect) * 180 / Math.PI;
-    } else {
-      camera.fov = 40;
-    }
+    const refHalfTanH = Math.tan(20 * Math.PI / 180);
+    camera.fov = aspect < 1 ? 2*Math.atan(refHalfTanH/aspect)*180/Math.PI : 40;
     camera.updateProjectionMatrix();
   }
 
   new ResizeObserver(() => {
     const w = wrap.clientWidth, h = wrap.clientHeight;
-    if (!w || !h) return;
-    camera.aspect = w / h;
+    if (!w||!h) return;
+    camera.aspect = w/h;
     updateCameraForAspect();
     renderer.setSize(w, h);
     scheduleRaf();
   }).observe(wrap);
 
-  // ── Material (ShaderMaterial with face colour interpolation) ──────────────
-  const meshMat = new THREE.ShaderMaterial({
-    vertexShader: `
+  // ── Material ─────────────────────────────────────────────────────────────────
+  const uniforms = { uMix:{ value:0.0 }, uShade:{ value:0.25 } };
+  const material = new THREE.ShaderMaterial({
+    vertexShader:`
       attribute vec3 aColA; attribute vec3 aColB; attribute float aSel;
       varying vec3 vA; varying vec3 vB; varying float vSel; varying vec3 vN;
       void main(){vA=aColA;vB=aColB;vSel=aSel;vN=normalize(normalMatrix*normal);
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-    fragmentShader: `
+    fragmentShader:`
       uniform float uMix; uniform float uShade;
       varying vec3 vA; varying vec3 vB; varying float vSel; varying vec3 vN;
       void main(){
@@ -159,1288 +149,852 @@ export async function mountColoursplash(root, opts = {}) {
         gl_FragColor=vec4(col,1.0);
         #include <colorspace_fragment>
       }`,
-    uniforms: { uMix:{ value:0.0 }, uShade:{ value:0.25 } },
+    uniforms,
+    side: THREE.DoubleSide,
   });
+  const lineMat = new THREE.LineBasicMaterial({ color:S.lineColor, transparent:true, opacity:S.lineOpacity });
+  const echoMat = new THREE.LineBasicMaterial({ vertexColors:true, transparent:true, depthWrite:false });
+  const conMat  = new THREE.LineBasicMaterial({ transparent:true, depthWrite:false });
 
-  const lineMat = new THREE.LineBasicMaterial({ color:0x1E1E1E, transparent:true, opacity:0.7 });
-  const echoMat = new THREE.LineBasicMaterial({ color:0x1E1E1E, transparent:true, opacity:0.5, depthWrite:false });
-  const conMat  = new THREE.LineBasicMaterial({ color:0x1E1E1E, transparent:true, opacity:0.45, depthWrite:false });
+  // ── Mesh state ───────────────────────────────────────────────────────────────
+  let meshObj=null, linesObj=null, geo=null, meshName='demo', meshId=0;
+  let triFace, faceTris=[], faceAdj=[], faceCenter=[];
+  let vWeld;
+  let featEdges=[], featEdgeTris=[];
+  let basePos, offs;
+  let weldTris=[];
+  let faceArea, faceR1, faceR2, faceR3, faceRB;
+  let faceSel;
 
-  // ── Mesh state ────────────────────────────────────────────────────────────
-  let meshObj = null, meshGeo = null;
-  let faceCount = 0, triCount = 0;
-  let faceGroups = []; // {indices:[i0,i1,...], area, center, color}
-  let colorAssign = []; // faceGroups[i] → color index
-  let shadeAssign = []; // faceGroups[i] → shade offset
-  let selectedFaces = new Set();
-  let meshName = '—';
+  // ── RNG (source's XOR-shift) ─────────────────────────────────────────────────
+  function rng(seed) { let s=(seed>>>0)||1; return()=>{ s^=s<<13; s>>>=0; s^=s>>17; s^=s<<5; s>>>=0; return s/4294967296; }; }
 
-  // ── Lines / echo / construction ───────────────────────────────────────────
-  let linesObj = null;
-  let echoObjs = [];
-  let echoHistory = []; // {matrix, opacity}
-  let conObj = null;
-
-  // ── Camera presets ────────────────────────────────────────────────────────
-  let presetCam = true;
-  try { const _pc = localStorage.getItem('do93.scroll.cs.presetCam'); if (_pc !== null) presetCam = _pc === '1'; } catch(e) {}
-
-  // ── Morph / presets ───────────────────────────────────────────────────────
-  const presets = new Array(NSLOTS).fill(null);
-  let morphPos = 0, morphTarget = 0, morphActive = false, pingDir = 1, morphPair = '';
-  const morphCache = new Map();
-
-  // ── Audio ─────────────────────────────────────────────────────────────────
-  let actx = null, analyser = null, fdata = null;
-  let asrc = null, aPlaying = false, abuf = null, aBuf_raw = null;
-  let bassPrev = 0;
-  const lastHit = {};
-  const envState = { envScale: 0, envMorph: 0, envEcho: 0 };
-  const AUD = {
-    hitRotate: { thr: 0.55, amt: 0 },
-    hitShades: { thr: 0.70, amt: 0 },
-    hitShift:  { thr: 0.45, amt: 0 },
-    envScale:  { thr: 0.10, amt: 0, resp: 0.5 },
-    envMorph:  { thr: 0.10, amt: 0, resp: 0.5 },
-    envEcho:   { thr: 0.10, amt: 0, resp: 0.5 },
-    hitMorph:  { thr: 0.55, amt: 0 },
-    minGap: 120, morphDir: 'fwd', morphLag: 0.4,
-  };
-
-  // ── RAF state ─────────────────────────────────────────────────────────────
-  let rafId = null, inView = false, tabHidden = false;
-  let lastT = 0, fps = 0, fpsN = 0, fpsT = 0;
-  let mixT = 0, shiftAcc = 0;
-  let colorA = [], colorB = [];
-  let consoleOpen = false;
-
-  // ── Helpers ───────────────────────────────────────────────────────────────
-  const lerp = (a, b, t) => a + (b - a) * t;
-  const lerpHex = (a, b, t) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
-  const filled = () => presets.map((p, i) => p ? i : -1).filter(i => i >= 0);
-
-  function el(tag, attrs={}, children=[]) {
-    const e = document.createElement(tag);
-    for(const [k,v] of Object.entries(attrs)) {
-      if (k === 'style') Object.assign(e.style, v);
-      else if (k.startsWith('on')) e[k] = v;
-      else e.setAttribute(k, v);
-    }
-    for (const c of children) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-    return e;
+  // ── Geometry prep ────────────────────────────────────────────────────────────
+  function prepareGeometry(srcGeos) {
+    const parts = srcGeos.map(g => { const x=g.index?g.toNonIndexed():g.clone(); for(const k of Object.keys(x.attributes)) if(k!=='position') x.deleteAttribute(k); return x; });
+    const g = parts.length>1 ? mergeGeometries(parts,false) : parts[0];
+    g.computeBoundingBox(); const c=new THREE.Vector3(); g.boundingBox.getCenter(c); g.translate(-c.x,-c.y,-c.z);
+    g.computeBoundingSphere(); const r=g.boundingSphere.radius||1; g.scale(1/r,1/r,1/r);
+    g.computeVertexNormals();
+    return g;
   }
 
-  // ── Build face topology from BufferGeometry ───────────────────────────────
-  function buildTopology(geo) {
-    const pos = geo.attributes.position;
-    const idx = geo.index ? geo.index.array : null;
-    const tCount = idx ? idx.length/3 : pos.count/3;
-    triCount = tCount;
-
-    // Build coplanar face groups (merge triangles sharing normal + plane)
-    const normals = [];
-    const v = (i) => [pos.getX(i), pos.getY(i), pos.getZ(i)];
-    for (let t = 0; t < tCount; t++) {
-      const a = idx ? idx[t*3] : t*3;
-      const b = idx ? idx[t*3+1] : t*3+1;
-      const c = idx ? idx[t*3+2] : t*3+2;
-      const pa = v(a), pb = v(b), pc = v(c);
-      const ab = [pb[0]-pa[0],pb[1]-pa[1],pb[2]-pa[2]];
-      const ac = [pc[0]-pa[0],pc[1]-pa[1],pc[2]-pa[2]];
-      const nx = ab[1]*ac[2]-ab[2]*ac[1];
-      const ny = ab[2]*ac[0]-ab[0]*ac[2];
-      const nz = ab[0]*ac[1]-ab[1]*ac[0];
-      const len = Math.sqrt(nx*nx+ny*ny+nz*nz);
-      normals.push(len > 0 ? [nx/len,ny/len,nz/len] : [0,1,0]);
+  function buildTopology(g) {
+    const pos=g.attributes.position.array, nV=pos.length/3, nTri=nV/3;
+    const q=v=>Math.round(v*1e4);
+    const keyToW=new Map(); vWeld=new Int32Array(nV); const bp=[];
+    for(let v=0;v<nV;v++){
+      const k=q(pos[v*3])+','+q(pos[v*3+1])+','+q(pos[v*3+2]);
+      let w=keyToW.get(k); if(w===undefined){w=bp.length/3; keyToW.set(k,w); bp.push(pos[v*3],pos[v*3+1],pos[v*3+2]);}
+      vWeld[v]=w;
     }
-
-    // k-means style: group triangles by normal dot-product + area
-    const EPS = 0.01;
-    const groups = []; // each = {tris:[triIdx], normal}
-    const triGroup = new Int32Array(tCount).fill(-1);
-    for (let t = 0; t < tCount; t++) {
-      const n = normals[t];
-      let found = -1;
-      for (let g = 0; g < groups.length; g++) {
-        const gn = groups[g].normal;
-        if (Math.abs(n[0]-gn[0])<EPS && Math.abs(n[1]-gn[1])<EPS && Math.abs(n[2]-gn[2])<EPS) {
-          found = g; break;
-        }
-      }
-      if (found < 0) { found = groups.length; groups.push({ tris:[], normal:n }); }
-      groups[found].tris.push(t);
-      triGroup[t] = found;
+    basePos=new Float32Array(bp); offs=new Float32Array(bp.length);
+    weldTris=Array.from({length:basePos.length/3},()=>[]);
+    for(let v=0;v<nV;v++) weldTris[vWeld[v]].push(v);
+    const nrm=g.attributes.normal.array;
+    const parent=new Int32Array(nTri); for(let i=0;i<nTri;i++) parent[i]=i;
+    const find=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;};
+    const edgeMap=new Map();
+    for(let t=0;t<nTri;t++) for(let e=0;e<3;e++){
+      const a=vWeld[t*3+e],b=vWeld[t*3+(e+1)%3]; const key=a<b?a+'|'+b:b+'|'+a;
+      let arr=edgeMap.get(key); if(!arr) edgeMap.set(key,arr=[]); arr.push(t);
     }
-
-    // Build faceGroups with area + center
-    faceGroups = groups.map(g => {
-      let area = 0;
-      const cx = new Float32Array(3);
-      for (const t of g.tris) {
-        const a = idx ? idx[t*3] : t*3;
-        const b = idx ? idx[t*3+1] : t*3+1;
-        const c = idx ? idx[t*3+2] : t*3+2;
-        const pa = v(a), pb = v(b), pc = v(c);
-        const ab = [pb[0]-pa[0],pb[1]-pa[1],pb[2]-pa[2]];
-        const ac = [pc[0]-pa[0],pc[1]-pa[1],pc[2]-pa[2]];
-        const crossLen = Math.sqrt(
-          (ab[1]*ac[2]-ab[2]*ac[1])**2 +
-          (ab[2]*ac[0]-ab[0]*ac[2])**2 +
-          (ab[0]*ac[1]-ab[1]*ac[0])**2
-        );
-        area += crossLen * 0.5;
-        cx[0] += (pa[0]+pb[0]+pc[0])/3;
-        cx[1] += (pa[1]+pb[1]+pc[1])/3;
-        cx[2] += (pa[2]+pb[2]+pc[2])/3;
+    featEdges=[]; featEdgeTris=[];
+    for(const [key,arr] of edgeMap.entries()){
+      let coplanar=false;
+      if(arr.length===2){
+        const[a,b]=arr; const d=nrm[a*9]*nrm[b*9]+nrm[a*9+1]*nrm[b*9+1]+nrm[a*9+2]*nrm[b*9+2];
+        if(d>0.9995){coplanar=true; const ra=find(a),rb=find(b); if(ra!==rb) parent[ra]=rb;}
       }
-      const n = g.tris.length;
-      return { tris: g.tris, normal: g.normal, area, center: [cx[0]/n, cx[1]/n, cx[2]/n] };
-    });
-    faceCount = faceGroups.length;
+      if(!coplanar){const[wa,wb]=key.split('|').map(Number); featEdges.push(wa,wb); featEdgeTris.push(arr);}
+    }
+    const rootToFace=new Map(); triFace=new Int32Array(nTri); faceTris=[];
+    for(let t=0;t<nTri;t++){const r=find(t); let f=rootToFace.get(r); if(f===undefined){f=faceTris.length; rootToFace.set(r,f); faceTris.push([]);} faceTris[f].push(t); triFace[t]=f;}
+    const nF=faceTris.length;
+    faceAdj=Array.from({length:nF},()=>new Set());
+    for(const arr of edgeMap.values()) for(let i=0;i<arr.length;i++) for(let j=i+1;j<arr.length;j++){const fa=triFace[arr[i]],fb=triFace[arr[j]]; if(fa!==fb){faceAdj[fa].add(fb);faceAdj[fb].add(fa);}}
+    computeFaceCenters();
+    faceArea=new Int32Array(nF); faceR1=new Float32Array(nF); faceR2=new Float32Array(nF); faceR3=new Float32Array(nF); faceRB=new Float32Array(nF);
+    faceSel=new Uint8Array(nF);
+    g.setAttribute('aColA',new THREE.BufferAttribute(new Float32Array(nV*3),3));
+    g.setAttribute('aColB',new THREE.BufferAttribute(new Float32Array(nV*3),3));
+    g.setAttribute('aSel', new THREE.BufferAttribute(new Float32Array(nV),1));
   }
 
-  // ── Assign areas → color slots ────────────────────────────────────────────
+  function computeFaceCenters() {
+    const pos=geo.attributes.position.array;
+    faceCenter=faceTris.map(tris=>{const c=new THREE.Vector3(); let n=0; for(const t of tris) for(let k=0;k<3;k++){c.x+=pos[t*9+k*3];c.y+=pos[t*9+k*3+1];c.z+=pos[t*9+k*3+2];n++;} return c.divideScalar(n);});
+  }
+
+  // ── Organic areas: k-means on face centres ──────────────────────────────────
   function assignAreas() {
-    const nC = Math.max(1, Math.min(MAXC, S.nColors));
-    const rng = mkRng(S.areaSeed);
-    const totalArea = faceGroups.reduce((s,g) => s + g.area, 0);
-    // Assign by area weight with some rng
-    const buckets = new Float32Array(nC);
-    colorAssign = faceGroups.map((g, i) => {
-      // weighted random by area
-      const w = g.area / totalArea;
-      const r = rng();
-      return Math.floor((r + w * S.falloff) * nC) % nC;
-    });
-    rollShades();
-  }
-
-  function rollShades() {
-    const rng = mkRng(S.shadeSeed);
-    shadeAssign = faceGroups.map(() => (rng() * 2 - 1) * S.shadeRange);
-  }
-
-  // ── Compute face colours with OKLCH shade variation ───────────────────────
-  function faceHexAt(faceIdx, colorBuf) {
-    const nC = Math.max(1, Math.min(MAXC, S.nColors));
-    const ci = colorAssign[faceIdx] % nC;
-    const hex = colorBuf[ci] || S.colors[0];
-    try {
-      const okl = hexToOklch(hex);
-      okl.L = Math.max(0.05, Math.min(0.99, okl.L + shadeAssign[faceIdx] * 0.18));
-      okl.H = (okl.H + shadeAssign[faceIdx] * S.hueDrift * 30 + 360) % 360;
-      return oklchToLin(okl.L, okl.C, okl.H);
-    } catch(e) { return hex; }
-  }
-
-  // ── Build/update vertex colour attributes ─────────────────────────────────
-  function setColors(srcColors, dstColors) {
-    if (!meshGeo || !faceGroups.length) return;
-    const idx = meshGeo.index ? meshGeo.index.array : null;
-    const tCount = idx ? idx.length/3 : meshGeo.attributes.position.count/3;
-    const nV = meshGeo.attributes.position.count;
-
-    let aA = meshGeo.attributes.aColA;
-    let aB = meshGeo.attributes.aColB;
-    if (!aA) {
-      aA = new THREE.BufferAttribute(new Float32Array(nV*3),3);
-      aB = new THREE.BufferAttribute(new Float32Array(nV*3),3);
-      meshGeo.setAttribute('aColA', aA);
-      meshGeo.setAttribute('aColB', aB);
+    const n=Math.max(1,Math.min(MAXC,S.nColors)), R=rng(S.areaSeed), nF=faceTris.length;
+    const cents=[]; const used=new Set();
+    for(let i=0;i<n;i++){let f; for(let k=0;k<20;k++){f=Math.floor(R()*nF); if(!used.has(f)) break;} used.add(f); cents.push(faceCenter[f].clone());}
+    for(let it=0;it<12;it++){
+      const sum=cents.map(()=>new THREE.Vector3()), cnt=new Array(n).fill(0);
+      for(let f=0;f<nF;f++){let bi=0,bd=Infinity; for(let i=0;i<n;i++){const d=faceCenter[f].distanceToSquared(cents[i]); if(d<bd){bd=d;bi=i;}} faceArea[f]=bi; sum[bi].add(faceCenter[f]); cnt[bi]++;}
+      for(let i=0;i<n;i++) if(cnt[i]) cents[i].copy(sum[i].divideScalar(cnt[i]));
     }
+  }
 
-    // Build face→tri mapping
-    const triToFace = new Int32Array(tCount);
-    faceGroups.forEach((g,fi) => { for (const t of g.tris) triToFace[t] = fi; });
+  function rollShades(seed, onlyFaces) {
+    const R=rng(seed);
+    const list=onlyFaces||faceTris.map((_,i)=>i);
+    for(const f of list){faceR1[f]=R();faceR2[f]=R();faceR3[f]=R();faceRB[f]=R();}
+  }
 
-    for (let t = 0; t < tCount; t++) {
-      const fi = triToFace[t];
-      const hA = faceHexAt(fi, srcColors);
-      const hB = faceHexAt(fi, dstColors || srcColors);
-      const [rA,gA,bA] = hexToRgb01(hA);
-      const [rB,gB,bB] = hexToRgb01(hB);
-      for (let v = 0; v < 3; v++) {
-        const vi = idx ? idx[t*3+v] : t*3+v;
-        aA.setXYZ(vi, rA, gA, bA);
-        aB.setXYZ(vi, rB, gB, bB);
+  function computeFaceColors(st=S) {
+    const n=Math.max(1,Math.min(MAXC,st.nColors)), nF=faceTris.length, out=new Float32Array(nF*3);
+    const bases=[]; for(let i=0;i<n;i++) bases.push(hexToOklch(st.colors[i]));
+    for(let f=0;f<nF;f++){
+      let area=faceArea[f];
+      if(faceRB[f]<st.edgeMix){
+        for(const nb of faceAdj[f]) if(faceArea[nb]!==area){area=faceArea[nb];break;}
       }
+      const ci=(((area+st.rotate)%n)+n)%n;
+      const[L,C,h]=bases[ci];
+      const L2=Math.min(0.98,Math.max(0.06,L+(faceR1[f]-0.5)*st.shadeRange*0.42));
+      const C2=Math.max(0,C*(1+(faceR2[f]-0.5)*st.shadeRange*0.7));
+      const h2=h+(faceR3[f]-0.5)*st.hueDrift*48;
+      const[r,g,b]=oklchToLin(L2,C2,h2); out[f*3]=r;out[f*3+1]=g;out[f*3+2]=b;
     }
-    aA.needsUpdate = true;
-    aB.needsUpdate = true;
-
-    if (!meshGeo.attributes.aSel) {
-      meshGeo.setAttribute('aSel', new THREE.BufferAttribute(new Float32Array(nV), 1));
-    }
+    return out;
   }
 
-  // ── Selection vertex attribute ─────────────────────────────────────────────
-  function updateSelAttr() {
-    if (!meshGeo) return;
-    const idx = meshGeo.index ? meshGeo.index.array : null;
-    const tCount = idx ? idx.length/3 : meshGeo.attributes.position.count/3;
-    const nV = meshGeo.attributes.position.count;
-    let aSel = meshGeo.attributes.aSel;
-    if (!aSel) { aSel = new THREE.BufferAttribute(new Float32Array(nV),1); meshGeo.setAttribute('aSel',aSel); }
-    const triToFace = new Int32Array(tCount);
-    faceGroups.forEach((g,fi) => { for(const t of g.tris) triToFace[t]=fi; });
-    for (let t = 0; t < tCount; t++) {
-      const fi = triToFace[t];
-      const sel = selectedFaces.has(fi) ? 1 : 0;
-      for (let v = 0; v < 3; v++) { const vi = idx ? idx[t*3+v] : t*3+v; aSel.setX(vi, sel); }
-    }
-    aSel.needsUpdate = true;
+  // ── Crossfade ────────────────────────────────────────────────────────────────
+  let fade=null;
+  function writeColAttr(name,faceCols){
+    const a=geo.attributes[name].array;
+    for(let t=0;t<triFace.length;t++){const f=triFace[t]; for(let k=0;k<3;k++){const i=(t*3+k)*3; a[i]=faceCols[f*3];a[i+1]=faceCols[f*3+1];a[i+2]=faceCols[f*3+2];}}
+    geo.attributes[name].needsUpdate=true;
+  }
+  function bakeCurrentIntoA(){
+    const A=geo.attributes.aColA.array,B=geo.attributes.aColB.array,m=uniforms.uMix.value;
+    for(let i=0;i<A.length;i++) A[i]=A[i]+(B[i]-A[i])*m;
+    geo.attributes.aColA.needsUpdate=true;
+  }
+  function setColors(faceCols,time=S.changeTime){
+    if(!geo) return;
+    bakeCurrentIntoA(); writeColAttr('aColB',faceCols);
+    if(time<=0.01){uniforms.uMix.value=1;fade=null;}
+    else{uniforms.uMix.value=0;fade={t0:performance.now(),dur:time*1000};}
+  }
+  function recolor(time){if(geo) setColors(computeFaceColors(),time);}
+
+  function generate(){S.areaSeed=(Math.random()*1e9)|0; assignAreas(); recolor();}
+  function shuffleShades(){S.shadeSeed=(Math.random()*1e9)|0; rollShades(S.shadeSeed); recolor();}
+  function rotateColors(steps){S.rotate+=steps; recolor(); syncUI();}
+  function shiftFaces(n){
+    if(!faceTris.length) return; const R=rng((Math.random()*1e9)|0); const list=[];
+    for(let i=0;i<Math.max(1,Math.round(n));i++) list.push(Math.floor(R()*faceTris.length));
+    rollShades((Math.random()*1e9)|0,list); recolor(Math.min(S.changeTime,0.4));
   }
 
-  // ── Wireframe lines ────────────────────────────────────────────────────────
-  function rebuildLines() {
-    if (linesObj) { pivot.remove(linesObj); linesObj.geometry.dispose(); linesObj = null; }
-    if (!meshGeo || !S.lines) return;
-    const edges = new THREE.EdgesGeometry(meshGeo, 15);
-    linesObj = new THREE.LineSegments(edges, lineMat.clone());
-    pivot.add(linesObj);
-    applyLook();
+  // ── Shape ────────────────────────────────────────────────────────────────────
+  let linesDirty=false, shapeVersion=0;
+  function applyShape(){
+    if(!geo) return;
+    const p=geo.attributes.position.array;
+    for(let v=0;v<vWeld.length;v++){const w=vWeld[v]; p[v*3]=basePos[w*3]+offs[w*3]; p[v*3+1]=basePos[w*3+1]+offs[w*3+1]; p[v*3+2]=basePos[w*3+2]+offs[w*3+2];}
+    geo.attributes.position.needsUpdate=true; geo.computeVertexNormals(); geo.computeBoundingSphere();
+    shapeVersion++; linesDirty=true;
+  }
+  function rebuildLines(){
+    if(linesObj){pivot.remove(linesObj);linesObj.geometry.dispose();}
+    linesObj=new THREE.LineSegments(new THREE.EdgesGeometry(geo,1),lineMat); linesObj.renderOrder=1; linesObj.visible=S.lines; pivot.add(linesObj);
+    linesDirty=false;
+  }
+  function writeSel(){
+    const a=geo.attributes.aSel.array; for(let t=0;t<triFace.length;t++){const s=faceSel[triFace[t]]; a[t*3]=a[t*3+1]=a[t*3+2]=s;}
+    geo.attributes.aSel.needsUpdate=true;
+    if(S.echoParts==='selected'&&featEdges.length) rebuildEchoEdges();
+    W('cs-st-sel').textContent=faceSel.reduce((a,b)=>a+b,0);
   }
 
-  // ── Construction lines ─────────────────────────────────────────────────────
-  function rebuildConstruction() {
-    if (conObj) { scene.remove(conObj); conObj.geometry.dispose(); conObj = null; }
-    if (!S.conOn || !faceGroups.length) return;
-    const rng = mkRng(S.conSeed);
-    const pts = [];
-    const nC = Math.min(S.conCount, faceGroups.length);
-    for (let i = 0; i < nC; i++) {
-      const fi = Math.floor(rng() * faceGroups.length);
-      const c = faceGroups[fi].center;
-      const len = S.conLength * 0.4;
-      const ang = rng() * Math.PI * 2;
-      const ax = Math.cos(ang)*len, ay = Math.sin(ang)*len;
-      pts.push(c[0]-ax, c[1]-ay, c[2], c[0]+ax, c[1]+ay, c[2]);
-      if (S.conMarks) {
-        const ms = 0.03;
-        pts.push(c[0]-ms,c[1],c[2], c[0]+ms,c[1],c[2]);
-        pts.push(c[0],c[1]-ms,c[2], c[0],c[1]+ms,c[2]);
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-    conObj = new THREE.LineSegments(geo, conMat.clone());
-    conObj.material.color.set(S.draftColor);
-    conObj.material.opacity = S.conOpacity;
-    scene.add(conObj);
+  // ── Mesh loading ─────────────────────────────────────────────────────────────
+  const undoStack=[];
+  const morphCache=new Map();
+  function setMesh(srcGeos,name,file){
+    if(meshObj){pivot.remove(meshObj);meshObj.geometry.dispose();}
+    geo=prepareGeometry(srcGeos); buildTopology(geo); meshId++;
+    meshObj=new THREE.Mesh(geo,material); pivot.add(meshObj);
+    rebuildLines();
+    meshName=name; undoStack.length=0; morphCache.clear();
+    assignAreas(); rollShades(S.shadeSeed);
+    const cols=computeFaceColors(); writeColAttr('aColA',cols); writeColAttr('aColB',cols); uniforms.uMix.value=1; fade=null;
+    writeSel(); applyLook();
+    history.length=0; lastSnapVersion=-1; rebuildEchoEdges(); pickConEdges(); if(!conObj) rebuildCon();
+    W('cs-st-mesh').textContent=name; W('cs-st-faces').textContent=faceTris.length.toLocaleString(); W('cs-st-tris').textContent=triFace.length.toLocaleString();
   }
-
-  // ── Echo ───────────────────────────────────────────────────────────────────
-  function tickEcho(dt, delayMul = 1) {
-    if (!S.echoOn || !meshObj) return;
-    // push current transform
-    const mat = new THREE.Matrix4().copy(pivot.matrixWorld);
-    echoHistory.push({ matrix: mat, t: 0 });
-    if (echoHistory.length > S.echoTaps) echoHistory.splice(0, echoHistory.length - S.echoTaps);
-    // update echo meshes
-    while (echoObjs.length < echoHistory.length) {
-      const eg = meshGeo.clone();
-      const em = new THREE.LineSegments(new THREE.EdgesGeometry(eg, 15), echoMat.clone());
-      em.material.color.set(S.lineColor);
-      scene.add(em);
-      echoObjs.push(em);
-    }
-    while (echoObjs.length > echoHistory.length) {
-      const rem = echoObjs.pop(); scene.remove(rem); rem.geometry.dispose();
-    }
-    for (let i = 0; i < echoObjs.length; i++) {
-      const e = echoHistory[i];
-      const frac = i / Math.max(1, echoHistory.length - 1);
-      echoObjs[i].matrixAutoUpdate = false;
-      echoObjs[i].matrix.copy(e.matrix);
-      const delay = (echoHistory.length - 1 - i) * S.echoDelay * delayMul;
-      echoObjs[i].material.opacity = S.echoOpacity * Math.pow(S.echoFeedback, echoHistory.length - 1 - i) * S.lineOpacity;
-      echoObjs[i].material.color.set(S.draftColor);
-    }
+  function demoMesh(){
+    const g=new THREE.IcosahedronGeometry(1,2); const p=g.attributes.position; const R=rng(5); const m=new Map();
+    for(let i=0;i<p.count;i++){const k=[p.getX(i),p.getY(i),p.getZ(i)].map(v=>v.toFixed(4)).join(); if(!m.has(k)) m.set(k,0.75+R()*0.5); const s=m.get(k); p.setXYZ(i,p.getX(i)*s,p.getY(i)*s*1.35,p.getZ(i)*s);}
+    return[g];
   }
+  const draco=new DRACOLoader(); draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.186.0/examples/jsm/libs/draco/gltf/');
+  const gltfLoader=new GLTFLoader(); gltfLoader.setDRACOLoader(draco);
+  function geosFromObject(root3){root3.updateMatrixWorld(true);const out=[]; root3.traverse(o=>{if(o.isMesh&&o.geometry){const g=o.geometry.clone();g.applyMatrix4(o.matrixWorld);out.push(g);}});return out;}
 
-  function clearEcho() {
-    for (const e of echoObjs) { scene.remove(e); e.geometry.dispose(); }
-    echoObjs = []; echoHistory = [];
-  }
-
-  // ── Load geometry ──────────────────────────────────────────────────────────
-  async function loadMesh(url) {
-    const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath(ADDONS + 'libs/draco/gltf/');
-    const loader = new GLTFLoader();
-    loader.setDRACOLoader(dracoLoader);
-
-    return new Promise((resolve, reject) => {
-      loader.load(url, gltf => {
-        const meshes = [];
-        gltf.scene.traverse(n => { if (n.isMesh) meshes.push(n); });
-        if (!meshes.length) return reject(new Error('No mesh in GLB'));
-        // merge all geometries
-        const geos = meshes.map(m => {
-          const g = m.geometry.clone();
-          g.applyMatrix4(m.matrixWorld);
-          return g;
-        });
-        const merged = geos.length > 1 ? mergeGeometries(geos) : geos[0];
-        // ensure normals
-        if (!merged.attributes.normal) merged.computeVertexNormals();
-        resolve(merged);
-      }, undefined, reject);
+  // ── XHR load helper ──────────────────────────────────────────────────────────
+  function xhrLoad(url){
+    return new Promise((res,rej)=>{
+      const xhr=new XMLHttpRequest(); xhr.open('GET',url,true); xhr.responseType='arraybuffer';
+      xhr.onload=()=>xhr.status===200?res(xhr.response):rej(new Error('HTTP '+xhr.status));
+      xhr.onerror=()=>rej(new Error('XHR error')); xhr.send();
     });
   }
+  async function loadMeshUrl(url){
+    const ab=await xhrLoad(url);
+    const gltf=await new Promise((res,rej)=>gltfLoader.parse(ab,'',res,rej));
+    const geos=geosFromObject(gltf.scene);
+    if(!geos.length) throw new Error('No mesh');
+    setMesh(geos,url.split('/').pop().split('?')[0],null);
+  }
 
-  async function setMesh(url, name) {
-    meshName = name || url.split('/').pop().replace(/\?.*$/,'');
-    const st = W('cs-st-mesh'); if(st) st.textContent = '…';
-    try {
-      const geo = await loadMesh(url);
-      if (meshObj) { pivot.remove(meshObj); meshGeo.dispose(); meshObj = null; meshGeo = null; }
-      clearEcho();
-
-      // Centre + normalise by bounding sphere radius (matches source exactly)
-      geo.computeBoundingBox();
-      const box = geo.boundingBox;
-      const center = new THREE.Vector3();
-      box.getCenter(center);
-      geo.translate(-center.x, -center.y, -center.z);
-      geo.computeBoundingSphere();
-      const r = (geo.boundingSphere && geo.boundingSphere.radius) || 1;
-      geo.scale(1 / r, 1 / r, 1 / r);
-
-      meshGeo = geo;
-      buildTopology(geo);
-      assignAreas();
-
-      colorA = [...S.colors];
-      colorB = [...S.colors];
-      setColors(colorA, colorA);
-
-      meshObj = new THREE.Mesh(geo, meshMat);
-      pivot.add(meshObj);
-
-      rebuildLines();
-      rebuildConstruction();
-
-      const st2 = W('cs-st-mesh'); if(st2) st2.textContent = meshName.slice(0,16);
-      const sf = W('cs-st-faces'); if(sf) sf.textContent = faceCount;
-      const st3 = W('cs-st-tris'); if(st3) st3.textContent = triCount;
-      scheduleRaf();
-    } catch(e) {
-      console.error('[coloursplash] mesh load error', e);
-      const st2 = W('cs-st-mesh'); if(st2) st2.textContent = 'err';
+  // ── Shape editing ────────────────────────────────────────────────────────────
+  const raycaster=new THREE.Raycaster(); const ndc=new THREE.Vector2();
+  let drag=null;
+  function pick(e){
+    const r=renderer.domElement.getBoundingClientRect();
+    ndc.set(((e.clientX-r.left)/r.width)*2-1,-((e.clientY-r.top)/r.height)*2+1);
+    raycaster.setFromCamera(ndc,camera);
+    const hit=raycaster.intersectObject(meshObj,false)[0];
+    return hit||null;
+  }
+  function worldToLocalVec(v){return pivot.worldToLocal(v.clone());}
+  function weightsAround(centersW){
+    const nW=basePos.length/3,w=new Float32Array(nW),rad=Math.max(0.0001,S.falloff);
+    const cur=i=>[basePos[i*3]+offs[i*3],basePos[i*3+1]+offs[i*3+1],basePos[i*3+2]+offs[i*3+2]];
+    const cps=centersW.map(cur); const sel=new Set(centersW);
+    for(let i=0;i<nW;i++){
+      if(sel.has(i)){w[i]=1;continue;}
+      const p=cur(i); let dmin=Infinity;
+      for(const c of cps){const d=Math.hypot(p[0]-c[0],p[1]-c[1],p[2]-c[2]); if(d<dmin) dmin=d;}
+      const x=dmin/rad; w[i]=x>=1?0:(1-x*x)*(1-x*x);
     }
+    return w;
   }
-
-  // ── Colour change cycle ────────────────────────────────────────────────────
-  function triggerColorShift() {
-    colorA = colorB.slice();
-    // shuffle target using shiftRate influence
-    const nC = Math.max(1, Math.min(MAXC, S.nColors));
-    colorB = S.colors.slice(0, nC);
-    // vary with OKLCH drift
-    colorB = colorB.map(h => {
-      try {
-        const ok = hexToOklch(h);
-        ok.H = (ok.H + (Math.random()-0.5)*S.hueDrift*60+360)%360;
-        return oklchToLin(ok.L, ok.C, ok.H);
-      } catch(e) { return h; }
-    });
-    setColors(colorA, colorB);
-    mixT = 0;
-  }
-
-  // ── Apply look (bg, lines, shading) ───────────────────────────────────────
-  function applyLook() {
-    // Set zone background (transparent canvas, bg on element)
-    root.style.background = S.bg;
-    // Emit plyp-bg for grid colour
-    root.dispatchEvent(new CustomEvent('plyp-bg', { bubbles:true, detail: S.bg }));
-
-    // Lines
-    if (linesObj) {
-      linesObj.visible = S.lines;
-      linesObj.material.color.set(S.lineColor);
-      linesObj.material.opacity = S.lineOpacity;
-      linesObj.material.needsUpdate = true;
+  renderer.domElement.addEventListener('pointerdown',e=>{
+    if(!e.shiftKey||!consoleOpen||!meshObj||e.button!==0) return;
+    const hit=pick(e); if(!hit) return;
+    e.preventDefault(); e.stopPropagation();
+    controls.enabled=false; renderer.domElement.setPointerCapture(e.pointerId);
+    const t=Math.floor(hit.faceIndex),f=triFace[t];
+    let centers;
+    if(faceSel[f]){
+      const set=new Set(); for(let ff=0;ff<faceSel.length;ff++) if(faceSel[ff]) for(const tt of faceTris[ff]) for(let k=0;k<3;k++) set.add(vWeld[tt*3+k]);
+      centers=[...set];
+    }else{
+      const local=worldToLocalVec(hit.point); let best=0,bd=Infinity;
+      for(let k=0;k<3;k++){const w=vWeld[t*3+k]; const d=Math.hypot(basePos[w*3]+offs[w*3]-local.x,basePos[w*3+1]+offs[w*3+1]-local.y,basePos[w*3+2]+offs[w*3+2]-local.z); if(d<bd){bd=d;best=w;}}
+      centers=[best];
     }
-    // Shading
-    meshMat.uniforms.uShade.value = S.shading;
-    // Scale (via pivot, not meshObj — geometry is already normalised)
-    pivot.scale.setScalar(S.scale);
-    scheduleRaf();
+    const normal=new THREE.Vector3(); camera.getWorldDirection(normal);
+    drag={plane:new THREE.Plane().setFromNormalAndCoplanarPoint(normal,hit.point),start:hit.point.clone(),centers,weights:null,startOffs:offs.slice(),moved:false,face:f,downX:e.clientX,downY:e.clientY};
+  });
+  renderer.domElement.addEventListener('pointermove',e=>{
+    if(!drag) return;
+    if(!drag.moved&&Math.hypot(e.clientX-drag.downX,e.clientY-drag.downY)<4) return;
+    if(!drag.moved){drag.moved=true; undoStack.push(drag.startOffs); if(undoStack.length>40) undoStack.shift(); drag.weights=weightsAround(drag.centers);}
+    const r=renderer.domElement.getBoundingClientRect();
+    ndc.set(((e.clientX-r.left)/r.width)*2-1,-((e.clientY-r.top)/r.height)*2+1); raycaster.setFromCamera(ndc,camera);
+    const p=new THREE.Vector3(); if(!raycaster.ray.intersectPlane(drag.plane,p)) return;
+    const d=worldToLocalVec(p).sub(worldToLocalVec(drag.start));
+    const w=drag.weights,so=drag.startOffs;
+    for(let i=0;i<w.length;i++){const k=w[i]; offs[i*3]=so[i*3]+d.x*k; offs[i*3+1]=so[i*3+1]+d.y*k; offs[i*3+2]=so[i*3+2]+d.z*k;}
+    shapeDirty=true;
+  });
+  function endDrag(e){
+    if(!drag) return;
+    if(!drag.moved){faceSel[drag.face]=faceSel[drag.face]?0:1; writeSel();}
+    else{computeFaceCenters(); morphCache.clear();}
+    drag=null; controls.enabled=true;
   }
+  renderer.domElement.addEventListener('pointerup',endDrag);
+  renderer.domElement.addEventListener('pointercancel',endDrag);
+  renderer.domElement.addEventListener('wheel',e=>{
+    if(!e.shiftKey||!consoleOpen) return; e.preventDefault(); e.stopImmediatePropagation();
+    S.falloff=Math.min(3,Math.max(0.02,S.falloff*(e.deltaY>0||e.deltaX>0?0.92:1.08)));
+    sliders.falloff&&sliders.falloff(); flash('Falloff '+S.falloff.toFixed(2));
+  },{capture:true,passive:false});
+  let shapeDirty=false;
+  function undoShape(){const prev=undoStack.pop(); if(!prev) return; offs.set(prev); shapeDirty=true; computeFaceCentersSoon=true;}
+  let computeFaceCentersSoon=false;
+  function resetShape(){if(!offs) return; undoStack.push(offs.slice()); offs.fill(0); shapeDirty=true; computeFaceCentersSoon=true;}
+  function clearSel(){if(faceSel){faceSel.fill(0); writeSel();}}
 
-  // ── Load session JSON ──────────────────────────────────────────────────────
-  function applySessionS(src) {
-    // Apply all matching S-keys from src object
-    for (const k of Object.keys(S)) if (src[k] !== undefined) S[k] = JSON.parse(JSON.stringify(src[k]));
-  }
-
-  async function applySession(st) {
-    if (!st) return;
-    // Presets array
-    if (Array.isArray(st.presets)) {
-      for (let i = 0; i < Math.min(st.presets.length, NSLOTS); i++) presets[i] = st.presets[i];
-      savePresetsLocal();
+  // ── Draft lines ───────────────────────────────────────────────────────────────
+  let echoObj=null, echoEdges=[];
+  const history=[]; const _hm=new THREE.Matrix4(),_em=new THREE.Matrix4();
+  let lastSnapVersion=-1,lastSnap=null;
+  function rebuildEchoEdges(){
+    echoEdges=featEdges;
+    if(S.echoParts==='selected'&&faceSel&&faceSel.some(v=>v)){
+      const out=[]; for(let i=0;i<featEdgeTris.length;i++) if(featEdgeTris[i].some(t=>faceSel[triFace[t]])) out.push(featEdges[i*2],featEdges[i*2+1]);
+      echoEdges=out;
     }
-    // Audio routes
-    if (st.audio) {
-      for (const k of Object.keys(AUD)) {
-        if (st.audio[k] !== undefined) AUD[k] = typeof AUD[k] === 'object' ? { ...AUD[k], ...st.audio[k] } : st.audio[k];
+    if(echoObj){scene.remove(echoObj);echoObj.geometry.dispose();echoObj=null;}
+    const nSeg=(echoEdges.length/2)*MAX_TAPS; if(!nSeg) return;
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(nSeg*6),3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color',   new THREE.BufferAttribute(new Float32Array(nSeg*8),4).setUsage(THREE.DynamicDrawUsage));
+    echoObj=new THREE.LineSegments(g,echoMat); echoObj.frustumCulled=false; echoObj.renderOrder=2; scene.add(echoObj);
+  }
+  function recordHistory(now){
+    if(shapeVersion!==lastSnapVersion){lastSnap=offs?offs.slice():null; lastSnapVersion=shapeVersion;}
+    pivot.updateMatrixWorld(true); camera.updateMatrixWorld(true);
+    _hm.multiplyMatrices(camera.matrixWorldInverse,pivot.matrixWorld);
+    history.push({t:now,m:Float32Array.from(_hm.elements),offs:lastSnap});
+    while(history.length>2&&now-history[0].t>8000) history.shift();
+  }
+  function sampleHistory(t){
+    let lo=0,hi=history.length-1; if(hi<0) return null; if(t<=history[0].t) return history[0];
+    while(lo<hi){const mid=(lo+hi+1)>>1; if(history[mid].t<=t) lo=mid; else hi=mid-1;}
+    return history[lo];
+  }
+  const draftCol=new THREE.Color();
+  function updateEchoes(now,delayMul){
+    if(!echoObj) return;
+    const pos=echoObj.geometry.attributes.position.array,col=echoObj.geometry.attributes.color.array;
+    const taps=S.echoOn?Math.max(0,Math.min(MAX_TAPS,Math.round(S.echoTaps))):0;
+    draftCol.set(S.draftColor);
+    const nE=echoEdges.length/2; let p=0,c=0;
+    for(let k=1;k<=MAX_TAPS;k++){
+      const h=k<=taps?sampleHistory(now-k*S.echoDelay*1000*delayMul):null;
+      const a=h?S.echoOpacity*Math.pow(S.echoFeedback,k-1):0;
+      const e=h?_em.fromArray(h.m).premultiply(camera.matrixWorld).elements:null,o=h?h.offs:null;
+      for(let i=0;i<nE;i++) for(let j=0;j<2;j++){
+        if(!h){pos[p++]=0;pos[p++]=0;pos[p++]=0;col[c++]=0;col[c++]=0;col[c++]=0;col[c++]=0;continue;}
+        const w=echoEdges[i*2+j];
+        const x=basePos[w*3]+(o?o[w*3]:0),y=basePos[w*3+1]+(o?o[w*3+1]:0),z=basePos[w*3+2]+(o?o[w*3+2]:0);
+        pos[p++]=e[0]*x+e[4]*y+e[8]*z+e[12]; pos[p++]=e[1]*x+e[5]*y+e[9]*z+e[13]; pos[p++]=e[2]*x+e[6]*y+e[10]*z+e[14];
+        col[c++]=draftCol.r;col[c++]=draftCol.g;col[c++]=draftCol.b;col[c++]=a;
       }
     }
-    // Current look (applies S values + camera)
-    if (st.current) {
-      applySessionS(st.current);
-      if (st.current.cam) { camera.position.fromArray(st.current.cam); controls.target.fromArray(st.current.camTarget || [0,0,0]); controls.update(); }
-      return;
-    }
-    // Legacy flat session format
-    applySessionS(st);
-    if (st.camera) { camera.position.fromArray(st.camera.position); controls.target.fromArray(st.camera.target || [0,0,0]); controls.update(); }
+    echoObj.geometry.attributes.position.needsUpdate=true; echoObj.geometry.attributes.color.needsUpdate=true;
   }
 
-  // ── Presets ────────────────────────────────────────────────────────────────
-  function loadPresetsLocal() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(PRESET_KEY) || 'null');
-      if (Array.isArray(saved)) {
-        for (let i = 0; i < Math.min(saved.length, NSLOTS); i++) presets[i] = saved[i];
-      }
-    } catch(e) {}
+  // ── Construction lines ───────────────────────────────────────────────────────
+  let conObj=null, conEls=[];
+  function pickConEdges(){
+    conEls=[]; if(!featEdges.length) return;
+    const R=rng(S.conSeed),nE=featEdges.length/2,nW=basePos.length/3;
+    const len=i=>{const a=featEdges[i*2],b=featEdges[i*2+1]; return Math.hypot(basePos[a*3]-basePos[b*3],basePos[a*3+1]-basePos[b*3+1],basePos[a*3+2]-basePos[b*3+2]);};
+    const longEdges=Array.from({length:nE},(_,i)=>i).sort((x,y)=>len(y)-len(x)).slice(0,Math.max(4,Math.ceil(nE*0.4)));
+    const pick=arr=>arr[Math.floor(R()*arr.length)];
+    const sgn=()=>(R()<0.5?-1:1);
+    for(let i=0;i<CON_MAX;i++){
+      const r=R(); let el;
+      if(r<0.3)       el={type:'guide',e:pick(longEdges),off:(0.1+R()*0.35)*sgn(),ext:0.5+R()*1.2,dashed:R()<0.35};
+      else if(r<0.45) el={type:'fan',v:Math.floor(R()*nW),ang:R()*Math.PI*2,dist:1.4+R()*1.8,k:3+Math.floor(R()*4),spread:0.15+R()*0.4,over:0.3+R()*0.8};
+      else if(r<0.7)  el={type:'dim',e:pick(longEdges),off:(0.14+R()*0.22)*sgn(),tri:R()<0.5};
+      else             el={type:'datum',v:Math.floor(R()*nW),vertical:R()<0.3,tilt:(R()-0.5)*0.25,shift:(0.06+R()*0.2)*sgn(),len:0.8+R()*1.6,ticks:R()<0.5,dashed:R()<0.25};
+      el.circle=R()<0.12; el.cpos=R();
+      conEls.push(el);
+    }
   }
-  function savePresetsLocal() {
-    try { localStorage.setItem(PRESET_KEY, JSON.stringify(presets)); } catch(e) {}
+  function rebuildCon(){
+    if(conObj){scene.remove(conObj);conObj.geometry.dispose();conObj=null;}
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(CON_SEGS*6),3).setUsage(THREE.DynamicDrawUsage));
+    conObj=new THREE.LineSegments(g,conMat); conObj.frustumCulled=false; conObj.renderOrder=2; scene.add(conObj);
   }
-  function capturePreset(slot) {
-    presets[slot] = {
-      colors: S.colors.slice(), nColors: S.nColors,
-      areaSeed: S.areaSeed, shadeSeed: S.shadeSeed,
-      shadeRange: S.shadeRange, hueDrift: S.hueDrift,
-      bg: S.bg, lineColor: S.lineColor, lineOpacity: S.lineOpacity,
-      draftColor: S.draftColor, lines: S.lines, shading: S.shading,
-      rotSpeed: S.rotSpeed, scale: S.scale,
-      echoDelay: S.echoDelay, echoFeedback: S.echoFeedback, echoOpacity: S.echoOpacity,
-      conLength: S.conLength, conOpacity: S.conOpacity,
-      cam: camera.position.toArray(), camTarget: controls.target.toArray(),
+  const _a=new THREE.Vector3(),_r=new THREE.Vector3(),_u=new THREE.Vector3(),_o=new THREE.Vector3();
+  function updateCon(){
+    if(!conObj) return;
+    conMat.color.set(S.draftColor); conMat.opacity=S.conOpacity;
+    const pos=conObj.geometry.attributes.position.array; let p=0;
+    const done=()=>{conObj.geometry.setDrawRange(0,p/3); conObj.geometry.attributes.position.needsUpdate=true;};
+    if(!S.conOn||!offs||!conEls.length){p=0;done();return;}
+    pivot.updateMatrixWorld(true);
+    _r.set(1,0,0).applyQuaternion(camera.quaternion); _u.set(0,1,0).applyQuaternion(camera.quaternion);
+    _o.setFromMatrixPosition(pivot.matrixWorld);
+    const v2=w=>{_a.set(basePos[w*3]+offs[w*3],basePos[w*3+1]+offs[w*3+1],basePos[w*3+2]+offs[w*3+2]).applyMatrix4(pivot.matrixWorld).sub(_o); return[_a.dot(_r),_a.dot(_u)];};
+    const put=(x,y)=>{pos[p++]=_o.x+_r.x*x+_u.x*y; pos[p++]=_o.y+_r.y*x+_u.y*y; pos[p++]=_o.z+_r.z*x+_u.z*y;};
+    const seg=(x1,y1,x2,y2)=>{if(p+6>pos.length)return;put(x1,y1);put(x2,y2);};
+    const line=(x1,y1,x2,y2,dashed)=>{
+      if(!dashed){seg(x1,y1,x2,y2);return;}
+      const L=Math.hypot(x2-x1,y2-y1),n=Math.max(1,Math.floor(L/0.06));
+      for(let i=0;i<n;i+=2){const t0=i/n,t1=Math.min(1,(i+1)/n);seg(x1+(x2-x1)*t0,y1+(y2-y1)*t0,x1+(x2-x1)*t1,y1+(y2-y1)*t1);}
     };
-    morphCache.clear(); morphPair = '';
-    savePresetsLocal();
-    renderPresetThumbs();
-  }
-  function recallPreset(slot) {
-    const p = presets[slot]; if (!p) return;
-    const prevColors = colorB.slice();
-    if (p.colors) S.colors = p.colors.slice();
-    if (p.nColors != null) S.nColors = p.nColors;
-    if (p.areaSeed != null) S.areaSeed = p.areaSeed;
-    if (p.shadeSeed != null) S.shadeSeed = p.shadeSeed;
-    if (p.shadeRange != null) S.shadeRange = p.shadeRange;
-    if (p.hueDrift != null) S.hueDrift = p.hueDrift;
-    if (p.bg != null) S.bg = p.bg;
-    if (p.lineColor != null) S.lineColor = p.lineColor;
-    if (p.lineOpacity != null) S.lineOpacity = p.lineOpacity;
-    if (p.draftColor != null) S.draftColor = p.draftColor;
-    if (p.lines != null) S.lines = p.lines;
-    if (p.shading != null) S.shading = p.shading;
-    if (p.rotSpeed != null) S.rotSpeed = p.rotSpeed;
-    if (p.scale != null) S.scale = p.scale;
-    if (p.echoDelay != null) S.echoDelay = p.echoDelay;
-    if (p.echoFeedback != null) S.echoFeedback = p.echoFeedback;
-    if (p.echoOpacity != null) S.echoOpacity = p.echoOpacity;
-    if (p.conLength != null) S.conLength = p.conLength;
-    if (p.conOpacity != null) S.conOpacity = p.conOpacity;
-    if (presetCam && p.cam) { camera.position.fromArray(p.cam); if (p.camTarget) controls.target.fromArray(p.camTarget); controls.update(); }
-    assignAreas(); rollShades();
-    colorA = prevColors; colorB = S.colors.slice(0, Math.min(MAXC, S.nColors));
-    setColors(colorA, colorB); mixT = 0;
-    applyLook(); syncUI();
-  }
-  function renderPresetThumbs() {
-    const pg = body.querySelector('.preset-grid'); if (!pg) return;
-    for (let i = 0; i < NSLOTS; i++) {
-      const slot = pg.children[i]; if (!slot) continue;
-      const p = presets[i];
-      if (p) {
-        slot.classList.add('filled');
-        slot.textContent = '';
-        const cv = document.createElement('canvas'); cv.width=60; cv.height=32;
-        const ctx = cv.getContext('2d');
-        const nC = Math.min(MAXC, p.nColors || 7);
-        for (let j = 0; j < nC; j++) {
-          ctx.fillStyle = p.colors[j] || '#888';
-          ctx.fillRect(j*(60/nC),0,60/nC,32);
+    const tick=(x,y,dx,dy,s)=>S.conMarks&&seg(x-dx*s,y-dy*s,x+dx*s,y+dy*s);
+    const tri=(x,y,dx,dy,s)=>{
+      if(!S.conMarks) return;
+      const px=-dy,py=dx;
+      seg(x+dx*s,y+dy*s,x-dx*s*0.6+px*s*0.7,y-dy*s*0.6+py*s*0.7);
+      seg(x-dx*s*0.6+px*s*0.7,y-dy*s*0.6+py*s*0.7,x-dx*s*0.6-px*s*0.7,y-dy*s*0.6-py*s*0.7);
+      seg(x-dx*s*0.6-px*s*0.7,y-dy*s*0.6-py*s*0.7,x+dx*s,y+dy*s);
+    };
+    const circle=(x,y,rr)=>{if(!S.conMarks)return;for(let k=0;k<16;k++){const a0=k/16*Math.PI*2,a1=(k+1)/16*Math.PI*2;seg(x+Math.cos(a0)*rr,y+Math.sin(a0)*rr,x+Math.cos(a1)*rr,y+Math.sin(a1)*rr);}};
+    const L=S.conLength,ms=0.03,n=Math.min(conEls.length,Math.round(S.conCount));
+    for(let i=0;i<n;i++){
+      const el=conEls[i];
+      if(el.type==='guide'||el.type==='dim'){
+        const[ax,ay]=v2(featEdges[el.e*2]),[bx,by]=v2(featEdges[el.e*2+1]);
+        let dx=bx-ax,dy=by-ay; const len=Math.hypot(dx,dy)||1; dx/=len;dy/=len;
+        const nx=-dy*el.off,ny=dx*el.off;
+        if(el.type==='guide'){
+          const e=L*el.ext;
+          line(ax+nx-dx*e,ay+ny-dy*e,bx+nx+dx*e,by+ny+dy*e,el.dashed);
+          if(el.circle) circle(ax+nx+(bx-ax)*el.cpos,ay+ny+(by-ay)*el.cpos,ms*1.8);
+        }else{
+          const ux=nx/Math.abs(el.off),uy=ny/Math.abs(el.off),g=0.04*Math.sign(el.off);
+          seg(ax+ux*g,ay+uy*g,ax+nx*1.15,ay+ny*1.15);
+          seg(bx+ux*g,by+uy*g,bx+nx*1.15,by+ny*1.15);
+          seg(ax+nx,ay+ny,bx+nx,by+ny);
+          const tdx=(dx+ux)*0.7,tdy=(dy+uy)*0.7;
+          tick(ax+nx,ay+ny,tdx,tdy,ms); tick(bx+nx,by+ny,tdx,tdy,ms);
+          if(el.tri) tri((ax+bx)/2+nx,(ay+by)/2+ny,-ux,-uy,ms*1.2);
         }
-        slot.appendChild(cv);
-      } else {
-        slot.classList.remove('filled');
-        slot.textContent = i+1;
+      }else if(el.type==='fan'){
+        const[vx,vy]=v2(el.v); const cx=Math.cos(el.ang),cy=Math.sin(el.ang);
+        const fx=vx+cx*el.dist,fy=vy+cy*el.dist;
+        for(let k=0;k<el.k;k++){
+          const t=el.k>1?k/(el.k-1)-0.5:0;
+          const tx=vx-cy*el.spread*t,ty=vy+cx*el.spread*t;
+          let dx=tx-fx,dy=ty-fy; const d=Math.hypot(dx,dy)||1; dx/=d;dy/=d;
+          seg(fx,fy,tx+dx*L*el.over,ty+dy*L*el.over);
+        }
+        if(el.circle) circle(fx,fy,ms*1.4);
+      }else{
+        const[vx,vy]=v2(el.v);
+        const ang=(el.vertical?Math.PI/2:0)+el.tilt; const dx=Math.cos(ang),dy=Math.sin(ang),px=-dy,py=dx;
+        const ox=vx+px*el.shift,oy=vy+py*el.shift,h=L*el.len;
+        line(ox-dx*h,oy-dy*h,ox+dx*h,oy+dy*h,el.dashed);
+        if(el.ticks) for(let k=-3;k<=3;k++){if(!k)continue;const tt=k/3*h*0.8;tick(ox+dx*tt,oy+dy*tt,px,py,k%3===0?ms*1.6:ms*0.8);}
+        if(el.circle) circle(ox+dx*h*(el.cpos-0.5),oy+dy*h*(el.cpos-0.5),ms*1.8);
       }
     }
+    done();
   }
 
-  // ── Audio ─────────────────────────────────────────────────────────────────
-  function xhrLoad(url) {
-    return new Promise((res, rej) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('GET', url);
-      xhr.responseType = 'arraybuffer';
-      xhr.onload = () => res(xhr.response);
-      xhr.onerror = () => rej(new Error('XHR error'));
-      xhr.send();
-    });
+  // ── Look (zone: sets root bg + dispatches plyp-bg) ──────────────────────────
+  function applyLook(){
+    root.style.background=S.bg;
+    root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:{bg:S.bg}}));
+    uniforms.uShade.value=S.shading;
+    lineMat.color.set(S.lineColor); lineMat.opacity=S.lineOpacity; if(linesObj) linesObj.visible=S.lines;
+    pivot.scale.setScalar(S.scale);
   }
 
-  async function prefetchAudio(url) {
-    try { aBuf_raw = await xhrLoad(url); } catch(e) { console.warn('[coloursplash] audio prefetch error', e); }
-  }
-
-  async function decodeAndStart() {
-    if (!actx || !aBuf_raw) return;
-    try {
-      abuf = await actx.decodeAudioData(aBuf_raw.slice(0));
-      startAudio();
-    } catch(e) { console.warn('[coloursplash] decode error', e); }
-  }
-
-  function startAudio() {
-    if (!abuf || !actx) return;
-    stopAudio();
-    if (!analyser) {
-      analyser = actx.createAnalyser();
-      analyser.fftSize = 2048;
-      analyser.smoothingTimeConstant = 0;
-      analyser.connect(actx.destination);
-      fdata = new Uint8Array(analyser.frequencyBinCount);
+  // ── Audio ─────────────────────────────────────────────────────────────────────
+  let actx=null,analyser=null,abuf=null,asrc=null,aPlaying=false,aLoop=true;
+  let fdata=null, bassPrev=0;
+  const lastHit={};
+  const AUD={
+    hitRotate:{thr:0.55,amt:0},
+    hitShades:{thr:0.70,amt:0},
+    hitShift: {thr:0.45,amt:0},
+    envScale: {thr:0.10,amt:0,resp:0.5},
+    envMorph: {thr:0.10,amt:0,resp:0.5},
+    envEcho:  {thr:0.10,amt:0,resp:0.5},
+    hitMorph: {thr:0.55,amt:0},
+    minGap:120,morphDir:'fwd',morphLag:0.4,
+  };
+  function ensureCtx(){
+    if(!actx){
+      actx=opts.audioCtx||new(window.AudioContext||window.webkitAudioContext)();
+      analyser=actx.createAnalyser(); analyser.fftSize=2048; analyser.smoothingTimeConstant=0;
+      analyser.connect(actx.destination); fdata=new Uint8Array(analyser.frequencyBinCount);
     }
-    asrc = actx.createBufferSource();
-    asrc.buffer = abuf;
-    asrc.loop = true;
+    if(actx.state==='suspended') actx.resume();
+  }
+  async function loadAudioUrl(url){
+    ensureCtx(); stopAudio();
+    const ab=await xhrLoad(url);
+    abuf=await new Promise((res,rej)=>actx.decodeAudioData(ab.slice(0),res,rej));
+  }
+  let _audioStarting=false;
+  function startAudio(){
+    if(!abuf) return; ensureCtx(); stopAudio();
+    _audioStarting=true;
+    document.dispatchEvent(new Event('do93-stop-audio'));
+    _audioStarting=false;
+    asrc=actx.createBufferSource(); asrc.buffer=abuf; asrc.loop=aLoop;
     asrc.connect(analyser);
-    asrc.start();
-    aPlaying = true;
-    document.dispatchEvent(new CustomEvent('do93-stop-audio', { detail: root }));
-    root.classList.add('cs-active');
-    syncPlayBtn();
+    asrc.onended=()=>{if(asrc&&!asrc.loop){aPlaying=false;syncPlayBtn();}};
+    asrc.start(); aPlaying=true; syncPlayBtn();
   }
-
-  function stopAudio() {
-    if (asrc) { try { asrc.onended = null; asrc.stop(); } catch(e){} asrc.disconnect(); asrc = null; }
-    aPlaying = false;
-    syncPlayBtn();
+  function stopAudio(){
+    if(asrc){try{asrc.onended=null;asrc.stop();}catch(e){} asrc.disconnect();asrc=null;}
+    aPlaying=false; syncPlayBtn();
   }
-
-  function readBass() {
-    if (!analyser || !aPlaying || !fdata) return 0;
-    analyser.getByteFrequencyData(fdata);
-    const hz = actx.sampleRate / analyser.fftSize;
-    const top = Math.max(2, Math.round(150 / hz));
-    let s = 0; for (let i = 1; i <= top; i++) s += fdata[i];
-    return s / top / 255;
-  }
-
-  function routeEnv(key, bass, dt) {
-    const r = AUD[key];
-    const g = Math.max(0, (bass - r.thr) / Math.max(0.01, 1 - r.thr));
-    const rel = lerp(0.8, 0.005, Math.pow(r.resp ?? 0.5, 0.6));
-    const e = envState[key];
-    envState[key] = g > e ? g : e + (g - e) * (1 - Math.exp(-dt / rel));
+  function syncPlayBtn(){const b=W('cs-audio-play'); if(b){b.textContent=aPlaying?'STOP':'PLAY'; b.classList.toggle('on',aPlaying);}}
+  function readBass(){if(!analyser||!aPlaying) return 0; analyser.getByteFrequencyData(fdata); const hz=actx.sampleRate/analyser.fftSize,top=Math.max(2,Math.round(150/hz)); let s=0; for(let i=1;i<=top;i++) s+=fdata[i]; return s/top/255;}
+  const envState={envScale:0,envMorph:0,envEcho:0};
+  const lerp=(a,b,t)=>a+(b-a)*t;
+  function routeEnv(key,bass,dt){
+    const r=AUD[key]; const g=Math.max(0,(bass-r.thr)/Math.max(0.01,1-r.thr));
+    const rel=lerp(0.8,0.005,Math.pow(r.resp??0.5,0.6));
+    const e=envState[key]; envState[key]=g>e?g:e+(g-e)*(1-Math.exp(-dt/rel));
     return envState[key];
   }
-
-  function morphDirStep(step) {
-    const nF = filled().length;
-    if (AUD.morphDir === 'fwd') morphTarget += step;
-    else if (AUD.morphDir === 'bwd') morphTarget -= step;
-    else {
-      morphTarget += step * pingDir;
-      if (morphTarget >= nF - 1) { morphTarget = nF - 1; pingDir = -1; }
-      if (morphTarget <= 0) { morphTarget = 0; pingDir = 1; }
-    }
-    morphActive = true;
+  let morphActive=false,morphPos=0,morphTarget=0,pingDir=1;
+  function morphDirStep(step){
+    const nF=filled().length;
+    if(AUD.morphDir==='fwd') morphTarget+=step; else if(AUD.morphDir==='bwd') morphTarget-=step;
+    else{morphTarget+=step*pingDir; if(morphTarget>=nF-1){morphTarget=nF-1;pingDir=-1;} if(morphTarget<=0){morphTarget=0;pingDir=1;}}
+    morphActive=true;
   }
-
-  function audioHits(bass, now) {
-    const fire = (key, fn) => {
-      const r = AUD[key]; if (r.amt <= 0) return;
-      if (bass >= r.thr && bassPrev < r.thr && now - (lastHit[key] || 0) > AUD.minGap) {
-        lastHit[key] = now; fn(r.amt);
-      }
-    };
-    const morphing = (AUD.envMorph.amt > 0 || AUD.hitMorph.amt > 0) && filled().length >= 2;
-    if (filled().length >= 2) fire('hitMorph', a => morphDirStep(a));
-    if (!morphing) fire('hitRotate', a => rotateColors(Math.max(1, Math.round(a))));
-    if (!morphing) fire('hitShades', a => { if (Math.random() < a) shuffleShades(); });
-    fire('hitShift', a => shiftFaces(a));
+  function audioHits(bass,now){
+    const fire=(key,fn)=>{const r=AUD[key]; if(r.amt<=0)return; if(bass>=r.thr&&bassPrev<r.thr&&now-(lastHit[key]||0)>AUD.minGap){lastHit[key]=now;fn(r.amt);}};
+    const morphing=(AUD.envMorph.amt>0||AUD.hitMorph.amt>0)&&filled().length>=2;
+    if(filled().length>=2) fire('hitMorph',a=>morphDirStep(a));
+    if(!morphing) fire('hitRotate',a=>rotateColors(Math.max(1,Math.round(a))));
+    if(!morphing) fire('hitShades',a=>{if(Math.random()<a) shuffleShades();});
+    fire('hitShift',a=>shiftFaces(a));
   }
+  document.addEventListener('do93-stop-audio',()=>{if(!_audioStarting) stopAudio();});
 
-  function rotateColors(steps) {
-    const nC = Math.max(1, Math.min(MAXC, S.nColors));
-    colorAssign = colorAssign.map(ci => ((ci + Math.round(steps)) % nC + nC) % nC);
-    colorA = colorB.slice(); colorB = S.colors.slice(0, nC);
-    setColors(colorA, colorB); mixT = 0; scheduleRaf();
+  // ── Presets + morph ──────────────────────────────────────────────────────────
+  let presetCam=true;
+  try{const _pc=localStorage.getItem('do93.scroll.cs.presetCam'); if(_pc!==null) presetCam=_pc==='1';}catch(e){}
+  const PRESET_KEY='do93.scroll.cs.presets';
+  const SEC_KEY='do93.scroll.cs.sections';
+  let presets=new Array(NSLOTS).fill(null);
+  let storeMode=false,curPreset=-1;
+  let morphPair='';
+  function capture(){
+    return{...JSON.parse(JSON.stringify(S)),hitMorph:{thr:AUD.hitMorph.thr,amt:AUD.hitMorph.amt},shape:offs?Array.from(offs,v=>Math.round(v*1e4)/1e4):null,cam:camera.position.toArray(),camTarget:controls.target.toArray()};
   }
-
-  function shuffleShades() {
-    S.shadeSeed = (Math.random() * 1e9) | 0;
-    rollShades();
-    colorA = colorB.slice(); setColors(colorA, colorA); scheduleRaf();
+  function shapeFits(p){return p&&p.shape&&offs&&p.shape.length===offs.length;}
+  function recall(p){
+    const prevArea=S.areaSeed,prevN=S.nColors,prevShade=S.shadeSeed,prevCon=S.conSeed,prevParts=S.echoParts;
+    for(const k of Object.keys(DEFAULTS)) if(p[k]!==undefined) S[k]=JSON.parse(JSON.stringify(p[k]));
+    if(p.hitMorph){AUD.hitMorph.thr=p.hitMorph.thr;AUD.hitMorph.amt=p.hitMorph.amt;}
+    if(presetCam&&p.cam){camera.position.fromArray(p.cam); if(p.camTarget) controls.target.fromArray(p.camTarget);}
+    if(geo){
+      if(S.areaSeed!==prevArea||S.nColors!==prevN) assignAreas();
+      if(S.shadeSeed!==prevShade) rollShades(S.shadeSeed);
+      if(shapeFits(p)){undoStack.push(offs.slice()); offs.set(p.shape); shapeDirty=true; computeFaceCentersSoon=true;}
+      recolor();
+    }
+    if(geo&&S.conSeed!==prevCon) pickConEdges();
+    if(geo&&S.echoParts!==prevParts) rebuildEchoEdges();
+    applyLook(); syncUI();
   }
-
-  function shiftFaces(n) {
-    if (!faceGroups.length) return;
-    const nC = Math.max(1, Math.min(MAXC, S.nColors));
-    const count = Math.max(1, Math.round(n));
-    for (let i = 0; i < count; i++) {
-      const fi = Math.floor(Math.random() * faceGroups.length);
-      colorAssign[fi] = Math.floor(Math.random() * nC);
-      shadeAssign[fi] = (Math.random() * 2 - 1) * S.shadeRange;
-    }
-    colorA = colorB.slice(); setColors(colorA, colorA); scheduleRaf();
+  const filled=()=>presets.map((p,i)=>p?i:-1).filter(i=>i>=0);
+  const lerpHex=(a,b,t)=>'#'+new THREE.Color(a).lerp(new THREE.Color(b),t).getHexString();
+  function presetColors(i){
+    const key=i+':'+meshId; if(morphCache.has(key)) return morphCache.get(key);
+    const p=presets[i]; const keepA=faceArea.slice(),k1=faceR1.slice(),k2=faceR2.slice(),k3=faceR3.slice(),kb=faceRB.slice();
+    const save={areaSeed:S.areaSeed,nColors:S.nColors,shadeSeed:S.shadeSeed};
+    S.areaSeed=p.areaSeed;S.nColors=p.nColors;S.shadeSeed=p.shadeSeed; assignAreas(); rollShades(p.shadeSeed);
+    const cols=computeFaceColors(p);
+    faceArea.set(keepA);faceR1.set(k1);faceR2.set(k2);faceR3.set(k3);faceRB.set(kb); Object.assign(S,save);
+    morphCache.set(key,cols); return cols;
   }
-
-  // ── Morph helpers ─────────────────────────────────────────────────────────
-  function computePresetFaceColors(preset) {
-    if (!faceGroups.length || !preset) return null;
-    const savedColorAssign = colorAssign.slice();
-    const savedShadeAssign = shadeAssign.slice();
-    const savedColors = S.colors.slice();
-    const savedNColors = S.nColors, savedAreaSeed = S.areaSeed, savedShadeSeed = S.shadeSeed;
-    if (preset.colors) S.colors = preset.colors.slice();
-    if (preset.nColors != null) S.nColors = preset.nColors;
-    if (preset.areaSeed != null) S.areaSeed = preset.areaSeed;
-    if (preset.shadeSeed != null) S.shadeSeed = preset.shadeSeed;
-    assignAreas(); rollShades();
-    const nF = faceGroups.length;
-    const buf = new Float32Array(nF * 3);
-    for (let fi = 0; fi < nF; fi++) {
-      const [r, g, b] = hexToRgb01(faceHexAt(fi, S.colors));
-      buf[fi*3] = r; buf[fi*3+1] = g; buf[fi*3+2] = b;
-    }
-    colorAssign = savedColorAssign; shadeAssign = savedShadeAssign;
-    S.colors = savedColors; S.nColors = savedNColors;
-    S.areaSeed = savedAreaSeed; S.shadeSeed = savedShadeSeed;
-    return buf;
-  }
-
-  function writePresetToAttr(attrName, faceBuf) {
-    if (!meshGeo || !faceBuf) return;
-    const idx = meshGeo.index ? meshGeo.index.array : null;
-    const tCount = idx ? idx.length/3 : meshGeo.attributes.position.count/3;
-    const nV = meshGeo.attributes.position.count;
-    let attr = meshGeo.attributes[attrName];
-    if (!attr) { attr = new THREE.BufferAttribute(new Float32Array(nV*3), 3); meshGeo.setAttribute(attrName, attr); }
-    const triToFace = new Int32Array(tCount);
-    faceGroups.forEach((g, fi) => { for (const t of g.tris) triToFace[t] = fi; });
-    for (let t = 0; t < tCount; t++) {
-      const fi = triToFace[t];
-      const r = faceBuf[fi*3], g = faceBuf[fi*3+1], b = faceBuf[fi*3+2];
-      for (let v = 0; v < 3; v++) {
-        const vi = idx ? idx[t*3+v] : t*3+v;
-        attr.setXYZ(vi, r, g, b);
-      }
-    }
-    attr.needsUpdate = true;
-  }
-
-  function applyMorph(pos) {
-    const f = filled();
-    if (f.length < 2 || !meshGeo) return;
-    const n = f.length, p = ((pos % n) + n) % n;
-    const i0 = Math.floor(p), i1 = (i0 + 1) % n, t = p - i0;
-    const A = presets[f[i0]], B = presets[f[i1]];
-    const pairKey = f[i0] + '>' + f[i1];
-    if (pairKey !== morphPair) {
-      let bufA = morphCache.get(f[i0]); if (!bufA) { bufA = computePresetFaceColors(A); morphCache.set(f[i0], bufA); }
-      let bufB = morphCache.get(f[i1]); if (!bufB) { bufB = computePresetFaceColors(B); morphCache.set(f[i1], bufB); }
-      writePresetToAttr('aColA', bufA); writePresetToAttr('aColB', bufB);
-      morphPair = pairKey;
-    }
-    meshMat.uniforms.uMix.value = t;
-    for (const k of ['shading','lineOpacity','rotSpeed','scale','echoDelay','echoFeedback','echoOpacity','conLength','conOpacity']) {
-      if (A[k] !== undefined && B[k] !== undefined) S[k] = lerp(A[k], B[k], t);
-    }
-    if (A.bg && B.bg) S.bg = lerpHex(A.bg, B.bg, t);
-    if (A.lineColor && B.lineColor) S.lineColor = lerpHex(A.lineColor, B.lineColor, t);
-    if (A.draftColor && B.draftColor) S.draftColor = lerpHex(A.draftColor, B.draftColor, t);
-    if (presetCam && A.cam && B.cam) {
-      camera.position.fromArray(A.cam.map((v, i2) => lerp(v, B.cam[i2], t)));
-      if (A.camTarget && B.camTarget) controls.target.fromArray(A.camTarget.map((v, i2) => lerp(v, B.camTarget[i2], t)));
-    }
+  function applyMorph(pos){
+    const f=filled(); if(f.length<2||!geo) return;
+    const n=f.length,p=((pos%n)+n)%n,i0=Math.floor(p),i1=(i0+1)%n,t=p-i0;
+    const A=presets[f[i0]],B=presets[f[i1]];
+    const pair=f[i0]+'>'+f[i1]+':'+meshId;
+    if(pair!==morphPair){writeColAttr('aColA',presetColors(f[i0]));writeColAttr('aColB',presetColors(f[i1]));morphPair=pair;fade=null;}
+    uniforms.uMix.value=t;
+    for(const k of['shading','lineOpacity','rotSpeed','scale','echoDelay','echoFeedback','echoOpacity','conLength','conOpacity'])
+      if(A[k]!==undefined&&B[k]!==undefined) S[k]=lerp(A[k],B[k],t);
+    S.bg=lerpHex(A.bg,B.bg,t); S.lineColor=lerpHex(A.lineColor,B.lineColor,t);
+    if(A.draftColor&&B.draftColor) S.draftColor=lerpHex(A.draftColor,B.draftColor,t);
+    if(shapeFits(A)&&shapeFits(B)){for(let i=0;i<offs.length;i++) offs[i]=lerp(A.shape[i],B.shape[i],t); shapeDirty=true;}
+    if(presetCam&&A.cam&&B.cam){camera.position.fromArray(A.cam.map((v,i)=>lerp(v,B.cam[i],t))); controls.target.fromArray(A.camTarget.map((v,i)=>lerp(v,B.camTarget[i],t)));}
     applyLook();
   }
+  function savePresetsLocal(){try{localStorage.setItem(PRESET_KEY,JSON.stringify(presets));}catch(e){} morphCache.clear();morphPair='';}
+  function loadPresetsLocal(){try{const p=JSON.parse(localStorage.getItem(PRESET_KEY)); if(Array.isArray(p)) presets=p.concat(new Array(NSLOTS).fill(null)).slice(0,NSLOTS);}catch(e){}}
 
-  document.addEventListener('do93-stop-audio', e => { if (e.detail !== root) stopAudio(); });
-
-  root.addEventListener('cs-start-audio', e => {
-    const ctx = e.detail;
-    if (ctx) {
-      actx = ctx;
-      if (ctx.state === 'suspended') ctx.resume().catch(()=>{});
-    } else {
-      actx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    if (abuf) { startAudio(); }
-    else if (aBuf_raw) { decodeAndStart(); }
-    else if (opts.audioUrl) { prefetchAudio(opts.audioUrl).then(decodeAndStart); }
-  });
-
-  // ── RAF loop ──────────────────────────────────────────────────────────────
-  function scheduleRaf() {
-    if (!rafId && inView && !tabHidden) rafId = requestAnimationFrame(raf);
+  // ── Session ──────────────────────────────────────────────────────────────────
+  function applySession(st){
+    if(Array.isArray(st.presets)){presets=st.presets.concat(new Array(NSLOTS).fill(null)).slice(0,NSLOTS); savePresetsLocal();}
+    if(st.audio) for(const k of Object.keys(AUD)) if(st.audio[k]!==undefined) AUD[k]=typeof AUD[k]==='object'?{...AUD[k],...st.audio[k]}:st.audio[k];
+    if(st.current) recall(st.current);
+    // Always apply session camera regardless of presetCam
+    if(st.current?.cam){camera.position.fromArray(st.current.cam); if(st.current.camTarget) controls.target.fromArray(st.current.camTarget);}
+    renderPresets(); syncUI();
   }
+  function download(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);}
 
-  function raf(t) {
-    rafId = null;
-    if (!inView || tabHidden) return;
-    rafId = requestAnimationFrame(raf);
-    const dt = lastT ? Math.min((t - lastT) / 1000, 0.1) : 0.016;
-    lastT = t;
-
-    // FPS
-    fpsN++; fpsT += dt;
-    if (fpsT >= 0.5) { fps = Math.round(fpsN/fpsT); fpsN=0; fpsT=0; const f=W('cs-st-fps'); if(f)f.textContent=fps; }
-
-    // Audio
-    const bass = readBass();
-    if (aPlaying) audioHits(bass, t);
-    bassPrev = bass;
-
-    // Env routes
-    const eScale = routeEnv('envScale', bass, dt);
-    const eMorph = routeEnv('envMorph', bass, dt);
-    const eEcho  = routeEnv('envEcho',  bass, dt);
-
-    // Scale modulation
-    if (pivot && meshObj) {
-      const baseScale = S.scale;
-      pivot.scale.setScalar(baseScale * (1 + (AUD.envScale.amt > 0 ? eScale * AUD.envScale.amt * 0.5 : 0)));
-    }
-
-    // Env morph drive
-    const nF = filled().length;
-    if (aPlaying && AUD.envMorph.amt > 0 && nF >= 2) morphDirStep(eMorph * AUD.envMorph.amt * dt);
-
-    // Morph position chase
-    if (morphActive && nF >= 2) {
-      const kl = AUD.morphLag < 0.01 ? 1 : 1 - Math.exp(-dt / AUD.morphLag);
-      const prev = morphPos;
-      morphPos = lerp(morphPos, morphTarget, kl);
-      if (Math.abs(morphPos - prev) > 1e-5) applyMorph(morphPos);
-    }
-
-    // Auto-rotate
-    if (S.autoRotate && pivot) pivot.rotation.y += S.rotSpeed * dt;
-
-    // Color shift (time-based, only when not morphing)
-    if (!morphActive && S.changeTime > 0) {
-      mixT += dt / S.changeTime;
-      if (mixT >= 1) { mixT=0; triggerColorShift(); }
-      else meshMat.uniforms.uMix.value = Math.min(1, mixT);
-    }
-    if (S.shiftRate > 0) {
-      shiftAcc += dt * S.shiftRate;
-      if (shiftAcc >= 1) { shiftAcc=0; rollShades(); colorA=colorB.slice(); setColors(colorA,colorA); }
-    }
-
-    // Echo with env-driven delay stretch
-    if (meshObj) tickEcho(dt, 1 + (AUD.envEcho.amt > 0 ? eEcho * AUD.envEcho.amt : 0));
-
-    controls.update();
-    renderer.render(scene, camera);
+  // ── UI builder ───────────────────────────────────────────────────────────────
+  function $(id){return wrap.querySelector('#'+id);}
+  function section(id,title){
+    const s=document.createElement('div');s.className='cs-sec';s.id='cs-sec-'+id;
+    s.innerHTML=`<div class="cs-hdr"><span>${title}</span><span>▾</span></div><div class="cs-body"></div>`;
+    s.querySelector('.cs-hdr').onclick=()=>{s.classList.toggle('collapsed');saveSections();};
+    body.appendChild(s); return s.querySelector('.cs-body');
   }
-
-  // IntersectionObserver: pause RAF when out of view
-  new IntersectionObserver(entries => {
-    for (const e of entries) inView = e.isIntersecting;
-    if (inView) scheduleRaf();
-    else { if (rafId) { cancelAnimationFrame(rafId); rafId=null; } }
-  }, { threshold: 0.01 }).observe(root);
-
-  document.addEventListener('visibilitychange', () => {
-    tabHidden = document.hidden;
-    if (!tabHidden && inView) scheduleRaf();
-    else if (tabHidden && rafId) { cancelAnimationFrame(rafId); rafId=null; }
-  });
-
-  // ── Raycaster / shape editing ─────────────────────────────────────────────
-  const raycaster = new THREE.Raycaster();
-  let dragStart = null, dragFaceIdx = -1;
-
-  renderer.domElement.addEventListener('pointerdown', e => {
-    if (!consoleOpen) return; // Shift+drag only while console open
-    if (!e.shiftKey || !meshObj || e.button !== 0) return;
-    e.preventDefault();
-    const rect = renderer.domElement.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    const y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera({ x, y }, camera);
-    const hits = raycaster.intersectObject(meshObj);
-    if (!hits.length) return;
-    dragStart = { x: e.clientX, y: e.clientY };
-    // Find face group
-    const fi = hits[0].face ? Math.floor(hits[0].face.a / 3) : -1;
-    if (fi >= 0 && fi < faceGroups.length) {
-      if (selectedFaces.has(fi)) selectedFaces.delete(fi);
-      else selectedFaces.add(fi);
-      updateSelAttr();
-      const ss = W('cs-st-sel'); if(ss) ss.textContent = selectedFaces.size;
-      scheduleRaf();
-    }
-    renderer.domElement.setPointerCapture(e.pointerId);
-  });
-
-  // ── Console toggle ────────────────────────────────────────────────────────
-  function toggleConsole() {
-    consoleOpen = !consoleOpen;
-    const con = W('cs-console'); if(con) con.classList.toggle('cs-open', consoleOpen);
-    const tab = W('cs-sb-tab'); if(tab) tab.textContent = consoleOpen ? '▶' : '◀';
-    scheduleRaf();
+  function row(parent,label,html){const r=document.createElement('div');r.className='c-row';r.innerHTML=`<span class="c-lbl">${label}</span><div class="c-ctrl">${html}</div>`;parent.appendChild(r);return r;}
+  const sliders={};
+  function slider(parent,key,label,min,max,step,fmt,get,set,onEnd){
+    const r=row(parent,label,`<input type="range" min="${min}" max="${max}" step="${step}"><span class="c-val"></span>`);
+    const inp=r.querySelector('input'),val=r.querySelector('.c-val');
+    const sync=()=>{const v=get();inp.value=v;val.textContent=fmt(v);};
+    inp.oninput=()=>{set(parseFloat(inp.value));val.textContent=fmt(parseFloat(inp.value));};
+    if(onEnd) inp.onchange=onEnd;
+    sliders[key]=sync; sync(); return r;
   }
+  function btns(parent,list){const d=document.createElement('div');d.className='btn-row';list.forEach(([t,fn,id])=>{const b=document.createElement('button');b.className='toggle-btn';b.textContent=t;if(id)b.id=id;b.onclick=fn;d.appendChild(b);});parent.appendChild(d);return d;}
+  function selectRow(parent,label,id,opts2,get,set){const r=row(parent,label,`<select id="${id}">${opts2.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select>`);const s=r.querySelector('select');s.value=get();s.onchange=()=>set(s.value);sliders[id]=()=>{s.value=get();};return s;}
+  function note(parent,text){const d=document.createElement('div');d.className='c-sub';d.textContent=text;parent.appendChild(d);}
+  const f0=v=>String(Math.round(v)),f1=v=>(+v).toFixed(1),f2=v=>(+v).toFixed(2),pct=v=>Math.round(v*100)+'%',sec=v=>(+v).toFixed(1)+' s';
+  const ralLabel=hex=>(hex||'').toUpperCase();
+  const toHex=c=>'#'+new THREE.Color(c).getHexString();
+  function pickColour(el,cur,cb){window.d93OpenCC(el,toHex(cur),hex=>{cb(hex);syncUI();});}
 
-  const sbTab = W('cs-sb-tab');
-  if (sbTab) sbTab.addEventListener('click', toggleConsole);
-  document.addEventListener('cs-toggle-console', e => {
-    // Only toggle if this zone is most in view — handled externally
-    toggleConsole();
-  });
+  // FILE section
+  let sb=section('file','File');
+  btns(sb,[['Demo mesh',()=>setMesh(demoMesh(),'demo',null)]]);
+  btns(sb,[['Export presets',()=>download('coloursplash-presets.json',JSON.stringify({type:'coloursplash-presets',presets},null,1))],['Import presets',()=>W('cs-preset-input').click()]]);
 
-  // ── Keyboard shortcuts ────────────────────────────────────────────────────
-  document.addEventListener('keydown', e => {
-    if (!inView) return;
-    const tag = document.activeElement?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-    if (e.key === 'Escape' && selectedFaces.size) {
-      selectedFaces.clear(); updateSelAttr(); scheduleRaf();
-    }
-    if (e.key === 'Delete' && selectedFaces.size && consoleOpen) {
-      // Re-assign selected faces to a random colour slot
-      for (const fi of selectedFaces) colorAssign[fi] = Math.floor(Math.random()*Math.min(MAXC,S.nColors));
-      selectedFaces.clear();
-      colorA = colorB.slice();
-      setColors(colorA, colorA);
-      updateSelAttr();
-      scheduleRaf();
-    }
-  });
+  // COLOURS section
+  sb=section('colours','Colours');
+  const swRow=document.createElement('div');swRow.className='base-row';sb.appendChild(swRow);
+  for(let i=0;i<MAXC;i++){
+    const d=document.createElement('div');d.className='base-sw';d.id='cs-base-'+i;d.title='Base colour '+(i+1);
+    d.onclick=e=>{e.stopPropagation();if(i>=S.nColors)return;pickColour(d,S.colors[i],hex=>{S.colors[i]=hex;recolor(0.25);});};
+    swRow.appendChild(d);
+  }
+  slider(sb,'nColors','Colours',2,MAXC,1,f0,()=>S.nColors,v=>{if((v|0)!==S.nColors){S.nColors=v|0;if(geo){assignAreas();recolor();}syncUI();}});
+  btns(sb,[['Generate',generate],['Shuffle shades',shuffleShades]]);
+  slider(sb,'shadeRange','Shade range',0,1,0.01,pct,()=>S.shadeRange,v=>{S.shadeRange=v;recolor(0);});
+  slider(sb,'hueDrift','Hue drift',0,1,0.01,pct,()=>S.hueDrift,v=>{S.hueDrift=v;recolor(0);});
+  slider(sb,'edgeMix','Edge mix',0,0.6,0.01,pct,()=>S.edgeMix,v=>{S.edgeMix=v;recolor(0);});
+  row(sb,'Rotate colours',`<button class="toggle-btn" id="cs-rot-down">◀</button><button class="toggle-btn" id="cs-rot-up">▶</button><span class="c-val" id="cs-rot-val">0</span>`);
+  $('cs-rot-down').onclick=()=>rotateColors(-1); $('cs-rot-up').onclick=()=>rotateColors(1);
+  btns(sb,[['Shift faces',()=>shiftFaces(Math.max(1,faceTris.length*0.06))]]);
+  slider(sb,'shiftRate','Face shifts',0,30,0.5,v=>v<=0?'off':f1(v)+'/s',()=>S.shiftRate,v=>S.shiftRate=v);
+  slider(sb,'changeTime','Change time',0,4,0.05,v=>v<0.01?'cut':sec(v),()=>S.changeTime,v=>S.changeTime=v);
 
-  // ── Drop / file input ─────────────────────────────────────────────────────
-  root.addEventListener('dragover', e => { e.preventDefault(); W('cs-drop-overlay').classList.add('active'); });
-  root.addEventListener('dragleave', e => { if (!root.contains(e.relatedTarget)) W('cs-drop-overlay').classList.remove('active'); });
-  root.addEventListener('drop', e => {
-    e.preventDefault();
-    W('cs-drop-overlay').classList.remove('active');
-    for (const file of e.dataTransfer.files) handleFile(file);
-  });
+  // SHAPE section
+  sb=section('shape','Shape');
+  note(sb,'Shift+drag a corner = pull · Shift+click = select · Shift+drag selected = move · Shift+wheel = falloff · Esc = clear · Cmd+Z = undo');
+  slider(sb,'falloff','Falloff',0.02,3,0.01,f2,()=>S.falloff,v=>S.falloff=v);
+  btns(sb,[['Undo',undoShape],['Clear selection',clearSel],['Reset shape',resetShape]]);
 
-  function handleFile(file) {
-    const name = file.name.toLowerCase();
-    if (name.match(/\.(glb|gltf|obj)$/)) {
-      const url = URL.createObjectURL(file);
-      setMesh(url, file.name);
-    } else if (name.match(/\.(mp3|wav|ogg|m4a|aif|aiff)$/)) {
-      const reader = new FileReader();
-      reader.onload = async ev => {
-        aBuf_raw = ev.target.result;
-        abuf = null; // force re-decode
-        if (actx) decodeAndStart();
+  // DRAFT LINES section
+  sb=section('draft','Draft lines');
+  row(sb,'Line colour',`<div class="c-swatch" id="cs-draft-sw"></div><span class="c-val ral-lbl" id="cs-draft-sw-lbl"></span>`);
+  $('cs-draft-sw').onclick=e=>{e.stopPropagation();pickColour($('cs-draft-sw'),S.draftColor,hex=>{S.draftColor=hex;});};
+  note(sb,'Delay echoes — line copies of the mesh at earlier moments');
+  row(sb,'Echoes',`<button class="toggle-btn" id="cs-echo-btn">ON</button>`); $('cs-echo-btn').onclick=()=>{S.echoOn=!S.echoOn;syncUI();};
+  selectRow(sb,'Parts','cs-echo-parts',[['all','Whole mesh'],['selected','Selected faces']],()=>S.echoParts,v=>{S.echoParts=v;rebuildEchoEdges();});
+  slider(sb,'echoTaps','Taps',1,MAX_TAPS,1,f0,()=>S.echoTaps,v=>S.echoTaps=v);
+  slider(sb,'echoDelay','Delay time',0.01,1,0.005,v=>Math.round(v*1000)+' ms',()=>S.echoDelay,v=>S.echoDelay=v);
+  slider(sb,'echoFeedback','Feedback',0,1,0.01,pct,()=>S.echoFeedback,v=>S.echoFeedback=v);
+  slider(sb,'echoOpacity','Opacity',0,1,0.01,pct,()=>S.echoOpacity,v=>S.echoOpacity=v);
+  note(sb,'Construction lines — guides, fans, dimensions and datum lines that follow the mesh');
+  row(sb,'Lines',`<button class="toggle-btn" id="cs-con-btn">ON</button><button class="toggle-btn" id="cs-con-marks">MARKS</button>`);
+  $('cs-con-btn').onclick=()=>{S.conOn=!S.conOn;syncUI();}; $('cs-con-marks').onclick=()=>{S.conMarks=!S.conMarks;syncUI();};
+  btns(sb,[['New lines',()=>{S.conSeed=(Math.random()*1e9)|0;pickConEdges();}]]);
+  slider(sb,'conCount','Count',1,CON_MAX,1,f0,()=>S.conCount,v=>S.conCount=v);
+  slider(sb,'conLength','Length',0.2,8,0.05,f2,()=>S.conLength,v=>S.conLength=v);
+  slider(sb,'conOpacity','Opacity',0,1,0.01,pct,()=>S.conOpacity,v=>S.conOpacity=v);
+
+  // LOOK section
+  sb=section('look','Look');
+  row(sb,'Background',`<div class="c-swatch" id="cs-bg-sw"></div><span class="c-val ral-lbl" id="cs-bg-sw-lbl"></span>`);
+  $('cs-bg-sw').onclick=e=>{e.stopPropagation();pickColour($('cs-bg-sw'),S.bg,hex=>{S.bg=hex;applyLook();});};
+  slider(sb,'shading','Shading',0,1,0.01,pct,()=>S.shading,v=>{S.shading=v;applyLook();});
+  row(sb,'CAD lines',`<button class="toggle-btn" id="cs-lines-btn">ON</button>`); $('cs-lines-btn').onclick=()=>{S.lines=!S.lines;applyLook();syncUI();};
+  row(sb,'Line colour',`<div class="c-swatch" id="cs-line-sw"></div><span class="c-val ral-lbl" id="cs-line-sw-lbl"></span>`);
+  $('cs-line-sw').onclick=e=>{e.stopPropagation();pickColour($('cs-line-sw'),S.lineColor,hex=>{S.lineColor=hex;applyLook();});};
+  slider(sb,'lineOpacity','Line opacity',0,1,0.01,pct,()=>S.lineOpacity,v=>{S.lineOpacity=v;applyLook();});
+
+  // SCENE section
+  sb=section('scene','Scene');
+  row(sb,'Auto rotate',`<button class="toggle-btn" id="cs-rot-btn">ON</button>`); $('cs-rot-btn').onclick=()=>{S.autoRotate=!S.autoRotate;syncUI();};
+  slider(sb,'rotSpeed','Rotate speed',-2,2,0.01,f2,()=>S.rotSpeed,v=>S.rotSpeed=v);
+  slider(sb,'scale','Scale',0.2,3,0.01,f2,()=>S.scale,v=>{S.scale=v;applyLook();});
+  btns(sb,[['Reset view',()=>{camera.position.set(0,0,3.4);controls.target.set(0,0,0);pivot.rotation.set(0,0,0);}]]);
+
+  // AUDIO section
+  sb=section('audio','Audio');
+  row(sb,'Transport',`<button class="toggle-btn" id="cs-audio-play">PLAY</button><button class="toggle-btn on" id="cs-audio-loop">LOOP</button><div class="meter"><i id="cs-meter"></i></div>`);
+  $('cs-audio-play').onclick=()=>aPlaying?stopAudio():startAudio();
+  $('cs-audio-loop').onclick=()=>{aLoop=!aLoop;if(asrc)asrc.loop=aLoop;$('cs-audio-loop').classList.toggle('on',aLoop);};
+  function route(parent,key,label,amtMax,amtStep,amtFmt,thrUsed=true,respUsed=false){
+    const d=document.createElement('div');d.className='route';d.innerHTML=`<div class="c-sub">${label}</div>`;parent.appendChild(d);
+    if(thrUsed) slider(d,key+'Thr','<span class="mini">THR</span>',0,1,0.01,f2,()=>AUD[key].thr,v=>AUD[key].thr=v);
+    slider(d,key+'Amt','<span class="mini">AMT</span>',0,amtMax,amtStep,amtFmt,()=>AUD[key].amt,v=>AUD[key].amt=v);
+    if(respUsed) slider(d,key+'Resp','<span class="mini">RESP</span>',0,1,0.01,v=>v<0.15?'smooth':v>0.85?'tight':pct(v),()=>AUD[key].resp??0.5,v=>AUD[key].resp=v);
+  }
+  route(sb,'hitRotate','Bass hit → rotate colours (steps)',4,1,v=>v<0.5?'off':f0(v));
+  route(sb,'hitShades','Bass hit → shuffle shades (chance)',1,0.01,v=>v<=0?'off':pct(v));
+  route(sb,'hitShift', 'Bass hit → face shifts (faces)',40,1,v=>v<0.5?'off':f0(v));
+  route(sb,'envScale', 'Bass level → scale',1,0.01,v=>v<=0?'off':f2(v),true,true);
+  route(sb,'envMorph', 'Bass level → preset morph (speed, presets/s)',20,0.05,v=>v<=0?'off':f2(v),true,true);
+  route(sb,'envEcho',  'Bass level → echo delay (stretch)',4,0.01,v=>v<=0?'off':f2(v),true,true);
+  route(sb,'hitMorph', 'Bass hit → preset morph jump (presets)',4,0.05,v=>v<=0?'off':f2(v));
+  slider(sb,'minGap','Min gap (hits)',10,1000,5,v=>f0(v)+' ms',()=>AUD.minGap,v=>AUD.minGap=v);
+  selectRow(sb,'Morph dir','cs-morph-dir',[['fwd','Forward'],['bwd','Backward'],['ping','Ping-pong']],()=>AUD.morphDir,v=>AUD.morphDir=v);
+  slider(sb,'morphLag','Morph lag',0,3,0.05,sec,()=>AUD.morphLag,v=>AUD.morphLag=v);
+
+  // PRESETS section
+  sb=section('presets','Presets');
+  const grid=document.createElement('div');grid.className='preset-grid';sb.appendChild(grid);
+  btns(sb,[['Store',()=>{storeMode=!storeMode;$('cs-store-btn').classList.toggle('on',storeMode);},'cs-store-btn'],['Clear all',()=>{if(confirm('Clear all presets?')){presets.fill(null);savePresetsLocal();renderPresets();}}]]);
+  note(sb,'Click = recall · Store + click = save · Shift+click = clear');
+  row(sb,'Camera',`<button class="toggle-btn" id="cs-pcam-btn">OFF</button><span class="c-sub" style="margin:0">presets move the view</span>`);
+  $('cs-pcam-btn').onclick=()=>{presetCam=!presetCam;try{localStorage.setItem('do93.scroll.cs.presetCam',presetCam?'1':'0');}catch(e){}syncUI();};
+  slider(sb,'morph','Morph',0,100,0.1,v=>f0(v)+'%',
+    ()=>{const n=filled().length;return n>=2?(((morphPos%n)+n)%n)/n*100:0;},
+    v=>{const n=filled().length;if(n<2)return;morphPos=morphTarget=v/100*n;morphActive=true;applyMorph(morphPos);syncUI(true);});
+  function renderPresets(){
+    grid.innerHTML='';
+    presets.forEach((p,i)=>{
+      const b=document.createElement('button');b.className='preset-slot'+(p?' filled':'')+(i===curPreset?' cur':'');b.textContent=i+1;
+      if(p) b.style.boxShadow=`inset 0 -4px 0 ${p.colors[0]}`;
+      b.onclick=e=>{
+        if(e.shiftKey) presets[i]=null;
+        else if(storeMode||!p){presets[i]=capture();storeMode=false;$('cs-store-btn').classList.remove('on');curPreset=i;}
+        else{curPreset=i;morphActive=false;morphPair='';recall(p);}
+        savePresetsLocal();renderPresets();
       };
-      reader.readAsArrayBuffer(file);
-    }
-  }
-
-  W('cs-file-input').addEventListener('change', e => {
-    for (const f of e.target.files) handleFile(f);
-    e.target.value = '';
-  });
-
-  // ── Sync play button ──────────────────────────────────────────────────────
-  function syncPlayBtn() {
-    const btn = body.querySelector('[data-cs-play]');
-    if (btn) btn.textContent = aPlaying ? 'Stop' : 'Play';
-  }
-
-  // ── UI builder ────────────────────────────────────────────────────────────
-  function section(title, children, key) {
-    const sec = document.createElement('div');
-    sec.className = 'cs-sec';
-    // restore collapse state
-    let secStates = {};
-    try { secStates = JSON.parse(localStorage.getItem(SEC_KEY)||'{}'); } catch(e) {}
-    if (secStates[key] === true) sec.classList.add('collapsed');
-    const hdr = document.createElement('div');
-    hdr.className = 'cs-hdr';
-    hdr.innerHTML = `<span>${title}</span><span class="cs-toggle-arrow">${sec.classList.contains('collapsed')?'▸':'▾'}</span>`;
-    hdr.addEventListener('click', () => {
-      sec.classList.toggle('collapsed');
-      hdr.querySelector('.cs-toggle-arrow').textContent = sec.classList.contains('collapsed') ? '▸' : '▾';
-      let ss = {}; try { ss = JSON.parse(localStorage.getItem(SEC_KEY)||'{}'); } catch(e) {}
-      ss[key] = sec.classList.contains('collapsed');
-      try { localStorage.setItem(SEC_KEY, JSON.stringify(ss)); } catch(e) {}
+      grid.appendChild(b);
     });
-    sec.appendChild(hdr);
-    const bd = document.createElement('div'); bd.className = 'cs-body';
-    for (const c of children) bd.appendChild(c);
-    sec.appendChild(bd);
-    return sec;
   }
-
-  function row(label, ctrl) {
-    const r = document.createElement('div'); r.className = 'c-row';
-    const l = document.createElement('span'); l.className = 'c-lbl'; l.textContent = label;
-    r.appendChild(l); r.appendChild(ctrl);
-    return r;
+  function syncUI(skipMorph){
+    for(const[k,fn]of Object.entries(sliders)) if(!(skipMorph&&k==='morph')) fn();
+    for(let i=0;i<MAXC;i++){const d=$('cs-base-'+i);d.style.background=S.colors[i];d.classList.toggle('off',i>=S.nColors);}
+    const sw=(id,hex)=>{$(id).style.background=toHex(hex);$(id+'-lbl').textContent=ralLabel(toHex(hex));};
+    sw('cs-bg-sw',S.bg);sw('cs-line-sw',S.lineColor);sw('cs-draft-sw',S.draftColor);
+    const tg=(id,on)=>{$(id).textContent=on?'ON':'OFF';$(id).classList.toggle('on',on);};
+    tg('cs-echo-btn',S.echoOn);tg('cs-con-btn',S.conOn);$('cs-con-marks').classList.toggle('on',S.conMarks);
+    $('cs-lines-btn').textContent=S.lines?'ON':'OFF';$('cs-lines-btn').classList.toggle('on',S.lines);
+    $('cs-rot-btn').textContent=S.autoRotate?'ON':'OFF';$('cs-rot-btn').classList.toggle('on',S.autoRotate);
+    $('cs-rot-val').textContent=S.rotate;
+    $('cs-pcam-btn').textContent=presetCam?'ON':'OFF';$('cs-pcam-btn').classList.toggle('on',presetCam);
   }
+  let flashT=0;
+  const HINT='Tap to play · Z = console · Shift+drag = shape';
+  function flash(t){W('cs-hint').textContent=t;flashT=performance.now();}
+  function saveSections(){try{localStorage.setItem(SEC_KEY,JSON.stringify([...wrap.querySelectorAll('.cs-sec.collapsed')].map(s=>s.id)));}catch(e){}}
+  try{(JSON.parse(localStorage.getItem(SEC_KEY))||[]).forEach(id=>$('cs-'+id.replace(/^cs-/,''))?.classList.add('collapsed'));}catch(e){}
 
-  function slider(label, key, min, max, step, fmt) {
-    const wrap2 = document.createElement('div'); wrap2.className = 'c-row';
-    const l = document.createElement('span'); l.className = 'c-lbl'; l.textContent = label;
-    const sl = document.createElement('input'); sl.type = 'range';
-    sl.min=min; sl.max=max; sl.step=step; sl.value=S[key];
-    const val = document.createElement('span'); val.className = 'c-val';
-    val.textContent = fmt ? fmt(S[key]) : S[key];
-    sl.oninput = () => {
-      S[key] = parseFloat(sl.value);
-      val.textContent = fmt ? fmt(S[key]) : sl.value;
-      if (['shading','changeTime','shiftRate','falloff'].includes(key)) meshMat.uniforms.uShade.value = S.shading;
-      if (key==='areaSeed'||key==='nColors'||key==='falloff') { assignAreas(); colorA=colorB=S.colors.slice(0,S.nColors); setColors(colorA,colorA); }
-      if (key==='shadeSeed'||key==='shadeRange') { rollShades(); colorA=colorB=S.colors.slice(0,S.nColors); setColors(colorA,colorA); }
-      if (key==='scale') pivot.scale.setScalar(S.scale);
-      if (key==='lineOpacity' && linesObj) { linesObj.material.opacity=S.lineOpacity; linesObj.material.needsUpdate=true; }
-      if (key==='conCount'||key==='conLength'||key==='conSeed'||key==='conOpacity'||key==='conMarks') rebuildConstruction();
-      scheduleRaf();
-    };
-    sl.setAttribute('data-cs-key', key);
-    wrap2.appendChild(l); wrap2.appendChild(sl); wrap2.appendChild(val);
-    return wrap2;
+  // console toggle
+  function toggleConsole(){
+    consoleOpen=!consoleOpen;
+    W('cs-console').classList.toggle('open',consoleOpen);
+    W('cs-sb-tab').textContent=consoleOpen?'▶':'◀';
   }
+  W('cs-sb-tab').onclick=toggleConsole;
 
-  function toggleBtn(label, key, onLabel, offLabel) {
-    const btn = document.createElement('button'); btn.className = 'toggle-btn' + (S[key]?' on':'');
-    btn.textContent = S[key] ? (onLabel||'On') : (offLabel||'Off');
-    btn.setAttribute('data-cs-toggle', key);
-    btn.addEventListener('click', () => {
-      S[key] = !S[key];
-      btn.classList.toggle('on', S[key]);
-      btn.textContent = S[key] ? (onLabel||'On') : (offLabel||'Off');
-      if (key==='lines') rebuildLines();
-      if (key==='echoOn') clearEcho();
-      if (key==='conOn') rebuildConstruction();
-      if (key==='autoRotate' && !S.autoRotate) {}
-      scheduleRaf();
+  // preset file import
+  W('cs-preset-input').onchange=e=>{
+    const f=e.target.files[0]; if(!f) return;
+    f.text().then(txt=>{
+      try{const st=JSON.parse(txt);
+        if(st.type==='coloursplash-session') applySession(st);
+        else if(st.presets){presets=st.presets.concat(new Array(NSLOTS).fill(null)).slice(0,NSLOTS);savePresetsLocal();renderPresets();}
+      }catch(err){console.error(err);}
+      e.target.value='';
     });
-    return row(label, btn);
-  }
+  };
 
-  function btns(label, choices, key) {
-    const gr = document.createElement('div'); gr.className = 'btn-row';
-    for (const [lbl, val] of choices) {
-      const b = document.createElement('button'); b.className = 'toggle-btn' + (S[key]===val?' on':'');
-      b.textContent = lbl;
-      b.addEventListener('click', () => {
-        S[key] = val;
-        gr.querySelectorAll('.toggle-btn').forEach((bb,i) => bb.classList.toggle('on', choices[i][1]===val));
-        if (key==='echoParts') clearEcho();
-        scheduleRaf();
-      });
-      gr.appendChild(b);
-    }
-    return row(label, gr);
-  }
+  // ── Keyboard ─────────────────────────────────────────────────────────────────
+  // Shift pauses orbiting — only while console open
+  document.addEventListener('keydown',e=>{if(e.key==='Shift'&&consoleOpen) controls.enabled=false;});
+  document.addEventListener('keyup',  e=>{if(e.key==='Shift'&&!drag) controls.enabled=true;});
+  document.addEventListener('blur',   ()=>{if(!drag) controls.enabled=true;});
 
-  function selectRow(label, choices, key) {
-    const sel = document.createElement('select');
-    for (const [lbl, val] of choices) {
-      const opt = document.createElement('option'); opt.value=val; opt.textContent=lbl;
-      if (S[key]===val) opt.selected = true;
-      sel.appendChild(opt);
-    }
-    sel.addEventListener('change', () => {
-      S[key] = sel.value;
-      scheduleRaf();
-    });
-    return row(label, sel);
-  }
-
-  function swatch(hex, onChange) {
-    const sw = document.createElement('div'); sw.className = 'c-swatch'; sw.style.background = hex;
-    sw.addEventListener('click', () => {
-      if (window.d93OpenCC) window.d93OpenCC(sw, hex, h => { onChange(h); });
-    });
-    return sw;
-  }
-
-  // ── Build UI sections ─────────────────────────────────────────────────────
-  function buildUI() {
-    body.innerHTML = '';
-
-    // ─ Colours section
-    const colorBody = [];
-
-    // Palette swatches
-    const baseRow = document.createElement('div'); baseRow.className = 'base-row';
-    for (let i = 0; i < MAXC; i++) {
-      const sw = document.createElement('div');
-      sw.className = 'base-sw' + (i >= S.nColors ? ' off' : '');
-      sw.style.background = S.colors[i] || '#888';
-      sw.setAttribute('data-cs-sw', i);
-      sw.addEventListener('click', () => {
-        if (i >= S.nColors) return;
-        if (window.d93OpenCC) window.d93OpenCC(sw, S.colors[i], h => {
-          S.colors[i] = h; sw.style.background = h;
-          colorA = colorB.slice(); colorB = S.colors.slice(0,S.nColors);
-          setColors(colorA, colorB); mixT=0; scheduleRaf();
-        });
-      });
-      baseRow.appendChild(sw);
-    }
-    colorBody.push(baseRow);
-    colorBody.push(slider('N Colours','nColors',1,MAXC,1,v=>Math.round(v)));
-    colorBody.push(slider('Area Seed','areaSeed',1,999,1,v=>Math.round(v)));
-    colorBody.push(slider('Shade Seed','shadeSeed',1,999,1,v=>Math.round(v)));
-    colorBody.push(slider('Shade Range','shadeRange',0,1,0.01,v=>v.toFixed(2)));
-    colorBody.push(slider('Hue Drift','hueDrift',0,1,0.01,v=>v.toFixed(2)));
-    colorBody.push(slider('Edge Mix','edgeMix',0,1,0.01,v=>v.toFixed(2)));
-    colorBody.push(slider('Falloff','falloff',0,1,0.01,v=>v.toFixed(2)));
-    colorBody.push(slider('Change Time','changeTime',0.1,10,0.1,v=>v.toFixed(1)+'s'));
-    colorBody.push(slider('Shift Rate','shiftRate',0,5,0.05,v=>v.toFixed(2)));
-
-    // Line colour + bg colour
-    const lineRow = document.createElement('div'); lineRow.className = 'c-row';
-    const lbl1 = document.createElement('span'); lbl1.className='c-lbl'; lbl1.textContent='Line / BG';
-    const lsw = swatch(S.lineColor, h => { S.lineColor=h; if(linesObj){linesObj.material.color.set(h);linesObj.material.needsUpdate=true;} scheduleRaf(); });
-    const bgsw = swatch(S.bg, h => { S.bg=h; applyLook(); });
-    lineRow.appendChild(lbl1); lineRow.appendChild(lsw); lineRow.appendChild(bgsw);
-    colorBody.push(lineRow);
-    colorBody.push(slider('Line Opacity','lineOpacity',0,1,0.01,v=>v.toFixed(2)));
-    colorBody.push(slider('Shading','shading',0,1,0.01,v=>v.toFixed(2)));
-    colorBody.push(toggleBtn('Lines','lines','Show','Hide'));
-
-    body.appendChild(section('Colour', colorBody, 'colour'));
-
-    // ─ Rotate section
-    const rotBody = [];
-    rotBody.push(toggleBtn('Auto-rotate','autoRotate','On','Off'));
-    rotBody.push(slider('Speed','rotSpeed',0,2,0.01,v=>v.toFixed(2)));
-    rotBody.push(slider('Scale','scale',0.1,3,0.01,v=>v.toFixed(2)));
-
-    // Reset camera
-    const resetBtn = document.createElement('button'); resetBtn.className='toggle-btn'; resetBtn.textContent='Reset Camera';
-    resetBtn.addEventListener('click',()=>{ camera.position.set(0,0,3.4); controls.target.set(0,0,0); controls.update(); scheduleRaf(); });
-    rotBody.push(row('Camera', resetBtn));
-
-    body.appendChild(section('View', rotBody, 'view'));
-
-    // ─ Echo section
-    const echoBody = [];
-    echoBody.push(toggleBtn('Echo','echoOn','On','Off'));
-    echoBody.push(slider('Taps','echoTaps',1,16,1,v=>Math.round(v)));
-    echoBody.push(slider('Delay','echoDelay',0.02,1,0.01,v=>v.toFixed(2)+'s'));
-    echoBody.push(slider('Feedback','echoFeedback',0,1,0.01,v=>v.toFixed(2)));
-    echoBody.push(slider('Opacity','echoOpacity',0,1,0.01,v=>v.toFixed(2)));
-    echoBody.push(btns('Parts',[['All','all'],['Lines','lines'],['Mesh','mesh']],'echoParts'));
-
-    body.appendChild(section('Echo', echoBody, 'echo'));
-
-    // ─ Construction lines section
-    const conBody = [];
-    conBody.push(toggleBtn('Guides','conOn','On','Off'));
-    conBody.push(slider('Count','conCount',1,24,1,v=>Math.round(v)));
-    conBody.push(slider('Length','conLength',0.5,8,0.1,v=>v.toFixed(1)));
-    conBody.push(slider('Seed','conSeed',1,999,1,v=>Math.round(v)));
-    conBody.push(slider('Opacity','conOpacity',0,1,0.01,v=>v.toFixed(2)));
-    conBody.push(toggleBtn('Markers','conMarks','On','Off'));
-    const draftRow = document.createElement('div'); draftRow.className='c-row';
-    const dlbl = document.createElement('span'); dlbl.className='c-lbl'; dlbl.textContent='Draft Colour';
-    const dsw = swatch(S.draftColor, h => { S.draftColor=h; if(conObj){conObj.material.color.set(h); conObj.material.needsUpdate=true;} scheduleRaf(); });
-    draftRow.appendChild(dlbl); draftRow.appendChild(dsw);
-    conBody.push(draftRow);
-
-    body.appendChild(section('Construction', conBody, 'construction'));
-
-    // ─ Audio section
-    const audBody = [];
-    const audDrop = document.createElement('div'); audDrop.className='audio-drop'; audDrop.textContent='Drop audio file';
-    audDrop.addEventListener('click', () => W('cs-file-input').click());
-    audBody.push(audDrop);
-
-    const playBtn = document.createElement('button'); playBtn.className='toggle-btn'; playBtn.textContent=aPlaying?'Stop':'Play';
-    playBtn.setAttribute('data-cs-play','1');
-    playBtn.addEventListener('click',()=>{
-      if (aPlaying) stopAudio();
-      else {
-        if (!actx) actx = new (window.AudioContext||window.webkitAudioContext)();
-        if (abuf) startAudio();
-        else if (aBuf_raw) decodeAndStart();
+  document.addEventListener('keydown',e=>{
+    if(e.target.matches('input,select,textarea')) return;
+    // Cmd+Z — undo shape (console must be open, colour picker must be closed)
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='z'){
+      if(consoleOpen&&!document.getElementById('d93cc')?.classList.contains('open')){
+        e.preventDefault(); undoShape();
       }
-    });
-    audBody.push(row('Playback', playBtn));
-
-    // Audio route helper: creates THR + AMT sliders (+ RESP if respUsed)
-    function makeRoute(parent, key, label, amtMax, amtStep, amtFmt, thrUsed=true, respUsed=false) {
-      const sec2 = document.createElement('div'); sec2.className='c-row'; sec2.style.flexWrap='wrap';
-      const lbl2 = document.createElement('span'); lbl2.className='c-lbl'; lbl2.style.width='100%'; lbl2.textContent=label;
-      sec2.appendChild(lbl2);
-      const mkSl = (caption, get, set, min2, max2, step2, fmt2) => {
-        const wrap2 = document.createElement('div'); wrap2.className='c-row'; wrap2.style.paddingLeft='8px';
-        const l3 = document.createElement('span'); l3.className='c-lbl'; l3.textContent=caption; l3.style.minWidth='36px';
-        const sl2 = document.createElement('input'); sl2.type='range'; sl2.min=min2; sl2.max=max2; sl2.step=step2; sl2.value=get();
-        const v2 = document.createElement('span'); v2.className='c-val'; v2.textContent=fmt2(parseFloat(sl2.value));
-        sl2.oninput = () => { set(parseFloat(sl2.value)); v2.textContent=fmt2(parseFloat(sl2.value)); };
-        wrap2.appendChild(l3); wrap2.appendChild(sl2); wrap2.appendChild(v2); sec2.appendChild(wrap2);
-      };
-      const r = AUD[key];
-      if (thrUsed) mkSl('thr', ()=>r.thr, v=>{r.thr=v;}, 0, 1, 0.01, v=>v.toFixed(2));
-      mkSl('amt', ()=>r.amt, v=>{r.amt=v;}, 0, amtMax, amtStep, amtFmt);
-      if (respUsed) mkSl('resp', ()=>r.resp??0.5, v=>{r.resp=v;}, 0, 1, 0.01, v=>v.toFixed(2));
-      parent.appendChild(sec2);
+      return;
     }
+    if(e.metaKey||e.ctrlKey) return;
+    // Z toggles console (no modifier, not in input)
+    if(e.key.toLowerCase()==='z'){toggleConsole();return;}
+    // remaining keys only while console is open
+    if(!consoleOpen) return;
+    if(e.key==='ArrowRight') rotateColors(1);
+    else if(e.key==='ArrowLeft') rotateColors(-1);
+    else if(e.key.toLowerCase()==='g') generate();
+    else if(e.key.toLowerCase()==='s') shuffleShades();
+    else if(e.key===' '){e.preventDefault();aPlaying?stopAudio():startAudio();}
+    else if(e.key==='Escape') clearSel();
+  });
 
-    const rb = document.createElement('div');
-    makeRoute(rb, 'hitRotate', 'Bass hit → rotate colours (steps)', 4, 1, v=>v<0.5?'off':Math.round(v).toString());
-    makeRoute(rb, 'hitShades', 'Bass hit → shuffle shades (chance)', 1, 0.01, v=>v<=0?'off':(v*100).toFixed(0)+'%');
-    makeRoute(rb, 'hitShift',  'Bass hit → face shifts (faces)', 40, 1, v=>v<0.5?'off':Math.round(v).toString());
-    makeRoute(rb, 'hitMorph',  'Bass hit → preset morph jump (presets)', 4, 0.05, v=>v<=0?'off':v.toFixed(2));
-    makeRoute(rb, 'envScale',  'Bass level → scale', 1, 0.01, v=>v<=0?'off':v.toFixed(2), true, true);
-    makeRoute(rb, 'envMorph',  'Bass level → morph speed (presets/s)', 20, 0.05, v=>v<=0?'off':v.toFixed(2), true, true);
-    makeRoute(rb, 'envEcho',   'Bass level → echo delay stretch', 4, 0.01, v=>v<=0?'off':v.toFixed(2), true, true);
-
-    // minGap, morphDir, morphLag
-    const mgRow = document.createElement('div'); mgRow.className='c-row';
-    const mgL = document.createElement('span'); mgL.className='c-lbl'; mgL.textContent='Min gap';
-    const mgSl = document.createElement('input'); mgSl.type='range'; mgSl.min=10; mgSl.max=1000; mgSl.step=5; mgSl.value=AUD.minGap;
-    const mgV = document.createElement('span'); mgV.className='c-val'; mgV.textContent=AUD.minGap+'ms';
-    mgSl.oninput = () => { AUD.minGap=parseFloat(mgSl.value); mgV.textContent=AUD.minGap+'ms'; };
-    mgRow.appendChild(mgL); mgRow.appendChild(mgSl); mgRow.appendChild(mgV); rb.appendChild(mgRow);
-
-    const mdRow = document.createElement('div'); mdRow.className='c-row';
-    const mdL = document.createElement('span'); mdL.className='c-lbl'; mdL.textContent='Morph dir';
-    const mdSel = document.createElement('select');
-    [['Forward','fwd'],['Backward','bwd'],['Ping-pong','ping']].forEach(([n,v])=>{
-      const o=document.createElement('option'); o.value=v; o.textContent=n; if(AUD.morphDir===v)o.selected=true; mdSel.appendChild(o);
-    });
-    mdSel.onchange = () => { AUD.morphDir=mdSel.value; };
-    mdRow.appendChild(mdL); mdRow.appendChild(mdSel); rb.appendChild(mdRow);
-
-    const mlRow = document.createElement('div'); mlRow.className='c-row';
-    const mlL = document.createElement('span'); mlL.className='c-lbl'; mlL.textContent='Morph lag';
-    const mlSl = document.createElement('input'); mlSl.type='range'; mlSl.min=0; mlSl.max=3; mlSl.step=0.05; mlSl.value=AUD.morphLag;
-    const mlV = document.createElement('span'); mlV.className='c-val'; mlV.textContent=AUD.morphLag.toFixed(2)+'s';
-    mlSl.oninput = () => { AUD.morphLag=parseFloat(mlSl.value); mlV.textContent=AUD.morphLag.toFixed(2)+'s'; };
-    mlRow.appendChild(mlL); mlRow.appendChild(mlSl); mlRow.appendChild(mlV); rb.appendChild(mlRow);
-
-    audBody.push(rb);
-    body.appendChild(section('Audio', audBody, 'audio'));
-
-    // ─ Presets section
-    const presBody = [];
-    const pg = document.createElement('div'); pg.className='preset-grid';
-    for (let i = 0; i < NSLOTS; i++) {
-      const slot = document.createElement('div'); slot.className='preset-slot'; slot.textContent=i+1;
-      (function(si){
-        slot.addEventListener('click', e => {
-          if (e.shiftKey || e.metaKey) capturePreset(si);
-          else recallPreset(si);
-        });
-        slot.title = `Slot ${si+1} — click: recall, Shift+click: save`;
-      })(i);
-      pg.appendChild(slot);
+  // ── Frame loop ────────────────────────────────────────────────────────────────
+  let inView=false, rafId=null;
+  let last=performance.now(),fpsAcc=0,fpsN=0,shiftAcc=0,env=0;
+  function scheduleRaf(){if(rafId||!inView) return; rafId=requestAnimationFrame(frame);}
+  function frame(now){
+    rafId=null;
+    if(!inView){return;}
+    const dt=Math.min(0.1,(now-last)/1000); last=now;
+    const bass=readBass();
+    env=bass>env?bass:lerp(env,bass,1-Math.exp(-dt/0.08));
+    if(aPlaying){audioHits(bass,now);} bassPrev=bass;
+    const mi=W('cs-meter'); if(mi) mi.style.width=(env*100).toFixed(0)+'%';
+    if(fade){const t=Math.min(1,(now-fade.t0)/fade.dur); uniforms.uMix.value=t*t*(3-2*t); if(t>=1) fade=null;}
+    if(S.shiftRate>0&&geo){shiftAcc+=S.shiftRate*dt; if(shiftAcc>=1){shiftFaces(Math.floor(shiftAcc));shiftAcc-=Math.floor(shiftAcc);}}
+    const eScale=routeEnv('envScale',bass,dt),eMorph=routeEnv('envMorph',bass,dt),eEcho=routeEnv('envEcho',bass,dt);
+    pivot.scale.setScalar(S.scale*(1+(AUD.envScale.amt>0?eScale*AUD.envScale.amt*0.5:0)));
+    const nF=filled().length;
+    if(aPlaying&&AUD.envMorph.amt>0&&nF>=2) morphDirStep(eMorph*AUD.envMorph.amt*dt);
+    if(morphActive&&nF>=2){
+      const kl=AUD.morphLag<0.01?1:1-Math.exp(-dt/AUD.morphLag);
+      const prev=morphPos; morphPos=lerp(morphPos,morphTarget,kl);
+      if(Math.abs(morphPos-prev)>1e-5){applyMorph(morphPos);sliders.morph&&sliders.morph();}
     }
-    presBody.push(pg);
-    renderPresetThumbs();
-    const pLabel = document.createElement('div');
-    pLabel.style.cssText='font-size:8px;color:#777;margin-top:2px;';
-    pLabel.textContent='Click = recall · Shift+click = save';
-    presBody.push(pLabel);
-
-    // Preset Camera toggle
-    const pcBtn = document.createElement('button');
-    pcBtn.className = 'toggle-btn' + (presetCam ? ' on' : '');
-    pcBtn.textContent = presetCam ? 'ON' : 'OFF';
-    pcBtn.setAttribute('id', 'cs-pcam-btn');
-    pcBtn.addEventListener('click', () => {
-      presetCam = !presetCam;
-      pcBtn.classList.toggle('on', presetCam);
-      pcBtn.textContent = presetCam ? 'ON' : 'OFF';
-      try { localStorage.setItem('do93.scroll.cs.presetCam', presetCam ? '1' : '0'); } catch(e) {}
-    });
-    const pcRow = document.createElement('div'); pcRow.className='c-row';
-    const pcLbl = document.createElement('span'); pcLbl.className='c-lbl'; pcLbl.textContent='Camera';
-    pcRow.appendChild(pcLbl); pcRow.appendChild(pcBtn);
-    presBody.push(pcRow);
-
-    // Export/import
-    const expBtn = document.createElement('button'); expBtn.className='toggle-btn'; expBtn.textContent='Export';
-    expBtn.addEventListener('click',()=>{
-      const blob=new Blob([JSON.stringify(presets,null,2)],{type:'application/json'});
-      const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='cs-presets.json'; a.click();
-    });
-    const impBtn = document.createElement('button'); impBtn.className='toggle-btn'; impBtn.textContent='Import';
-    impBtn.addEventListener('click',()=>W('cs-preset-input').click());
-    W('cs-preset-input').addEventListener('change',e=>{
-      const f=e.target.files[0]; if(!f)return;
-      const r=new FileReader(); r.onload=ev=>{
-        try{const d=JSON.parse(ev.target.result);for(let i=0;i<Math.min(d.length,NSLOTS);i++)presets[i]=d[i];savePresetsLocal();renderPresetThumbs();}catch(ex){}
-      }; r.readAsText(f); e.target.value='';
-    });
-    const gr = document.createElement('div'); gr.className='btn-row';
-    gr.appendChild(expBtn); gr.appendChild(impBtn);
-    presBody.push(gr);
-
-    body.appendChild(section('Presets', presBody, 'presets'));
-
-    // ─ Mesh section
-    const meshBody = [];
-    const meshBtn = document.createElement('button'); meshBtn.className='toggle-btn'; meshBtn.textContent='Load GLB / OBJ';
-    meshBtn.addEventListener('click',()=>W('cs-file-input').click());
-    meshBody.push(row('File', meshBtn));
-    body.appendChild(section('Mesh', meshBody, 'mesh'));
+    if(shapeDirty){applyShape();shapeDirty=false;}
+    if(computeFaceCentersSoon&&!drag){computeFaceCenters();computeFaceCentersSoon=false;}
+    if(linesDirty) rebuildLines();
+    if(S.autoRotate&&!drag) pivot.rotation.y+=S.rotSpeed*dt;
+    controls.update();
+    if(geo){recordHistory(now);updateEchoes(now,1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0));updateCon();}
+    renderer.render(scene,camera);
+    fpsAcc+=dt;fpsN++;
+    if(fpsAcc>0.5){const fps=W('cs-st-fps');if(fps)fps.textContent=Math.round(fpsN/fpsAcc);fpsAcc=0;fpsN=0;}
+    if(flashT&&now-flashT>2500){W('cs-hint').textContent=HINT;flashT=0;}
+    rafId=requestAnimationFrame(frame);
   }
 
-  function syncUI() {
-    // Update sliders
-    body.querySelectorAll('[data-cs-key]').forEach(el2 => {
-      const k = el2.getAttribute('data-cs-key');
-      if (S[k] !== undefined) { el2.value = S[k]; const v = el2.nextSibling; if(v&&v.classList.contains('c-val')) v.textContent=S[k]; }
-    });
-    // Update toggles
-    body.querySelectorAll('[data-cs-toggle]').forEach(btn => {
-      const k = btn.getAttribute('data-cs-toggle');
-      if (S[k] !== undefined) btn.classList.toggle('on', !!S[k]);
-    });
-    // Update swatches
-    body.querySelectorAll('[data-cs-sw]').forEach(sw => {
-      const i = parseInt(sw.getAttribute('data-cs-sw'));
-      sw.style.background = S.colors[i] || '#888';
-      sw.classList.toggle('off', i >= S.nColors);
-    });
-    scheduleRaf();
-  }
+  // IntersectionObserver — pause when off-screen
+  new IntersectionObserver(entries=>{
+    inView=entries[0].isIntersecting;
+    if(inView&&!rafId) scheduleRaf();
+  },{threshold:0.01}).observe(root);
 
-  // ── Init sequence ──────────────────────────────────────────────────────────
-  buildUI();
+  // tap-to-start audio
+  renderer.domElement.addEventListener('click',()=>{
+    if(!aPlaying&&abuf) startAudio();
+    else if(!abuf&&!aPlaying) ensureCtx(); // unlock AudioContext early
+  });
+
+  // ── Init ──────────────────────────────────────────────────────────────────────
   loadPresetsLocal();
+  setMesh(demoMesh(),'demo',null);
+  renderPresets(); syncUI();
 
-  // Apply background immediately so the zone isn't blank before mesh loads
-  root.style.background = S.bg;
-  root.dispatchEvent(new CustomEvent('plyp-bg', { bubbles:true, detail: S.bg }));
+  // Load session + mesh from CDN
+  const sessionUrl = opts.sessionUrl || opts.CS_SESSION || '';
+  const meshUrl    = opts.meshUrl    || opts.CS_MESH_URL || '';
+  const audioUrl   = opts.audioUrl   || opts.CS_AUDIO_URL || '';
 
-  // Load session JSON then mesh
-  if (opts.sessionUrl) {
-    try {
-      const resp = await fetch(opts.sessionUrl);
-      const json = await resp.json();
-      await applySession(json);
-      root.style.background = S.bg;
-      root.dispatchEvent(new CustomEvent('plyp-bg', { bubbles:true, detail: S.bg }));
-    } catch(e) { console.warn('[coloursplash] session load failed', e); }
+  if(sessionUrl){
+    fetch(sessionUrl).then(r=>r.json()).then(st=>{
+      applySession(st);
+    }).catch(e=>console.warn('CS session load failed:',e));
+  }
+  if(meshUrl){
+    loadMeshUrl(meshUrl).catch(e=>console.warn('CS mesh load failed:',e));
+  }
+  if(audioUrl){
+    // Prefetch audio bytes; decode on first tap to avoid blocking
+    xhrLoad(audioUrl).then(ab=>{
+      if(!actx) ensureCtx();
+      return new Promise((res,rej)=>actx.decodeAudioData(ab.slice(0),res,rej));
+    }).then(buf=>{
+      abuf=buf;
+      W('cs-hint').textContent=HINT;
+    }).catch(e=>console.warn('CS audio load failed:',e));
   }
 
-  if (opts.meshUrl) await setMesh(opts.meshUrl, 'coloursplash3.glb');
-
-  // Pre-fetch audio (audio URL override over session.json)
-  if (opts.audioUrl) prefetchAudio(opts.audioUrl);
-
-  buildUI(); // rebuild after session applied
-  renderPresetThumbs();
+  // expose internals for Z/C console (compatible with existing scroll page)
+  root._cs={S,AUD,generate,shuffleShades,rotateColors,shiftFaces,presets:()=>presets,offs:()=>offs,undoShape,resetShape,applyLook};
 }
