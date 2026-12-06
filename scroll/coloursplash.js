@@ -98,7 +98,7 @@ export async function mountColoursplash(root, opts = {}) {
   renderer.setPixelRatio(window.devicePixelRatio);
   renderer.setSize(wrap.clientWidth||800, wrap.clientHeight||600);
   renderer.setClearColor(0x000000, 0);
-  renderer.domElement.style.cssText = 'display:block;position:absolute;inset:0;width:100%!important;height:100%!important;touch-action:none;';
+  renderer.domElement.style.cssText = 'display:block;position:absolute;inset:0;width:100%!important;height:100%!important;touch-action:pan-y;';
   wrap.insertBefore(renderer.domElement, wrap.firstChild);
 
   const scene = new THREE.Scene();
@@ -110,6 +110,7 @@ export async function mountColoursplash(root, opts = {}) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
+  controls.enabled = false; // enabled only while console is open
 
   const pivot = new THREE.Group();
   scene.add(pivot);
@@ -609,7 +610,7 @@ export async function mountColoursplash(root, opts = {}) {
   function startAudio(){
     if(!abuf) return; ensureCtx(); stopAudio();
     _audioStarting=true;
-    document.dispatchEvent(new Event('do93-stop-audio'));
+    document.dispatchEvent(new CustomEvent('do93-stop-audio',{detail:root}));
     _audioStarting=false;
     asrc=actx.createBufferSource(); asrc.buffer=abuf; asrc.loop=aLoop;
     asrc.connect(analyser);
@@ -645,7 +646,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(!morphing) fire('hitShades',a=>{if(Math.random()<a) shuffleShades();});
     fire('hitShift',a=>shiftFaces(a));
   }
-  document.addEventListener('do93-stop-audio',()=>{if(!_audioStarting) stopAudio();});
+  document.addEventListener('do93-stop-audio',e=>{if(e.detail!==root&&!_audioStarting) stopAudio();});
 
   // ── Presets + morph ──────────────────────────────────────────────────────────
   let presetCam=true;
@@ -875,6 +876,8 @@ export async function mountColoursplash(root, opts = {}) {
     consoleOpen=!consoleOpen;
     W('cs-console').classList.toggle('open',consoleOpen);
     W('cs-sb-tab').textContent=consoleOpen?'▶':'◀';
+    controls.enabled = consoleOpen;
+    renderer.domElement.style.touchAction = consoleOpen ? 'none' : 'pan-y';
   }
   W('cs-sb-tab').onclick=toggleConsole;
 
@@ -893,8 +896,8 @@ export async function mountColoursplash(root, opts = {}) {
   // ── Keyboard ─────────────────────────────────────────────────────────────────
   // Shift pauses orbiting — only while console open
   document.addEventListener('keydown',e=>{if(e.key==='Shift'&&consoleOpen) controls.enabled=false;});
-  document.addEventListener('keyup',  e=>{if(e.key==='Shift'&&!drag) controls.enabled=true;});
-  document.addEventListener('blur',   ()=>{if(!drag) controls.enabled=true;});
+  document.addEventListener('keyup',  e=>{if(e.key==='Shift'&&!drag) controls.enabled=consoleOpen;});
+  document.addEventListener('blur',   ()=>{if(!drag) controls.enabled=consoleOpen;});
 
   document.addEventListener('keydown',e=>{
     if(e.target.matches('input,select,textarea')) return;

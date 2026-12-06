@@ -2350,6 +2350,7 @@ function startAudio() {
       zone.onAudioState('ready');
     }
   };
+  document.dispatchEvent(new CustomEvent('do93-stop-audio', { detail: root }));
   audioSource.start();
   audioPlaying = true;
   const btn = $('audio-play-btn');
@@ -2370,8 +2371,14 @@ function stopAudio() {
   zone.onAudioState(audioBuffer ? 'ready' : 'none');
 }
 
-// Stop when another zone starts audio
-document.addEventListener('do93-stop-audio', e => { if (e.detail !== root) stopAudio(); });
+// Stop when another zone starts audio; also cancel any deferred play
+document.addEventListener('do93-stop-audio', e => {
+  if (e.detail !== root) {
+    stopAudio();
+    _tapWantsPlay = false;
+    _tapStarted = false;
+  }
+});
 
 function loadAudioFile(f) {
   audioFile = f;
