@@ -592,6 +592,9 @@ export async function mountColoursplash(root, opts = {}) {
     envMorph: {thr:0.10,amt:0,resp:0.5},
     envEcho:  {thr:0.10,amt:0,resp:0.5},
     hitMorph: {thr:0.55,amt:0},
+    hitMorphMod:{on:true,baseMin:0.05,baseMax:0.4,spikeMax:4,spikeEvery:12,speed:1,
+      _base:0.2,_driftTarget:0.2,_driftRate:1,_driftRateTarget:1,
+      _spike:0,_spikePhase:'idle',_spikeTimer:12,_spikePeak:0,_spikeAttackRate:0,_spikeDecayRate:2},
     minGap:120,morphDir:'fwd',morphLag:0.4,
   };
   function ensureCtx(){
@@ -664,7 +667,7 @@ export async function mountColoursplash(root, opts = {}) {
   function recall(p){
     const prevArea=S.areaSeed,prevN=S.nColors,prevShade=S.shadeSeed,prevCon=S.conSeed,prevParts=S.echoParts;
     for(const k of Object.keys(DEFAULTS)) if(p[k]!==undefined) S[k]=JSON.parse(JSON.stringify(p[k]));
-    if(p.hitMorph){AUD.hitMorph.thr=p.hitMorph.thr;AUD.hitMorph.amt=p.hitMorph.amt;}
+    if(p.hitMorph){AUD.hitMorph.thr=p.hitMorph.thr;if(!AUD.hitMorphMod?.on)AUD.hitMorph.amt=p.hitMorph.amt;}
     if(presetCam&&p.cam){camera.position.fromArray(p.cam); if(p.camTarget) controls.target.fromArray(p.camTarget);}
     if(geo){
       if(S.areaSeed!==prevArea||S.nColors!==prevN) assignAreas();
@@ -826,6 +829,20 @@ export async function mountColoursplash(root, opts = {}) {
   route(sb,'envMorph', 'Bass level → preset morph (speed, presets/s)',20,0.05,v=>v<=0?'off':f2(v),true,true);
   route(sb,'envEcho',  'Bass level → echo delay (stretch)',4,0.01,v=>v<=0?'off':f2(v),true,true);
   route(sb,'hitMorph', 'Bass hit → preset morph jump (presets)',4,0.05,v=>v<=0?'off':f2(v));
+  {
+    const hmDiv=sb.lastElementChild;
+    const hmAmtInp=hmDiv.querySelectorAll('input[type=range]')[1];
+    const origHmAmt=hmAmtInp.oninput;
+    hmAmtInp.oninput=e=>{origHmAmt.call(hmAmtInp,e);if(AUD.hitMorphMod.on)AUD.hitMorphMod.baseMax=parseFloat(hmAmtInp.value);};
+    row(hmDiv,'Random amt',`<button class="toggle-btn" id="cs-hmmod-btn">${AUD.hitMorphMod.on?'ON':'OFF'}</button>`);
+    $('cs-hmmod-btn').classList.toggle('on',AUD.hitMorphMod.on);
+    $('cs-hmmod-btn').onclick=()=>{const m=AUD.hitMorphMod;m.on=!m.on;$('cs-hmmod-btn').textContent=m.on?'ON':'OFF';$('cs-hmmod-btn').classList.toggle('on',m.on);};
+    slider(hmDiv,'hmModBaseMin','<span class="mini">Base min</span>',0,1,0.01,f2,()=>AUD.hitMorphMod.baseMin,v=>AUD.hitMorphMod.baseMin=v);
+    slider(hmDiv,'hmModBaseMax','<span class="mini">Base max</span>',0,4,0.05,f2,()=>AUD.hitMorphMod.baseMax,v=>AUD.hitMorphMod.baseMax=v);
+    slider(hmDiv,'hmModSpikeMax','<span class="mini">Spike max</span>',0,4,0.05,f2,()=>AUD.hitMorphMod.spikeMax,v=>AUD.hitMorphMod.spikeMax=v);
+    slider(hmDiv,'hmModEvery','<span class="mini">Spike every</span>',2,60,1,sec,()=>AUD.hitMorphMod.spikeEvery,v=>AUD.hitMorphMod.spikeEvery=v);
+    slider(hmDiv,'hmModSpeed','<span class="mini">Speed</span>',0.1,3,0.05,f1,()=>AUD.hitMorphMod.speed,v=>AUD.hitMorphMod.speed=v);
+  }
   slider(sb,'minGap','Min gap (hits)',10,1000,5,v=>f0(v)+' ms',()=>AUD.minGap,v=>AUD.minGap=v);
   selectRow(sb,'Morph dir','cs-morph-dir',[['fwd','Forward'],['bwd','Backward'],['ping','Ping-pong']],()=>AUD.morphDir,v=>AUD.morphDir=v);
   slider(sb,'morphLag','Morph lag',0,3,0.05,sec,()=>AUD.morphLag,v=>AUD.morphLag=v);
@@ -860,7 +877,7 @@ export async function mountColoursplash(root, opts = {}) {
     const sw=(id,hex)=>{$(id).style.background=toHex(hex);$(id+'-lbl').textContent=ralLabel(toHex(hex));};
     sw('cs-bg-sw',S.bg);sw('cs-line-sw',S.lineColor);sw('cs-draft-sw',S.draftColor);
     const tg=(id,on)=>{$(id).textContent=on?'ON':'OFF';$(id).classList.toggle('on',on);};
-    tg('cs-echo-btn',S.echoOn);tg('cs-con-btn',S.conOn);$('cs-con-marks').classList.toggle('on',S.conMarks);
+    tg('cs-echo-btn',S.echoOn);tg('cs-con-btn',S.conOn);if($('cs-hmmod-btn'))tg('cs-hmmod-btn',AUD.hitMorphMod.on);$('cs-con-marks').classList.toggle('on',S.conMarks);
     $('cs-lines-btn').textContent=S.lines?'ON':'OFF';$('cs-lines-btn').classList.toggle('on',S.lines);
     $('cs-rot-btn').textContent=S.autoRotate?'ON':'OFF';$('cs-rot-btn').classList.toggle('on',S.autoRotate);
     $('cs-rot-val').textContent=S.rotate;
@@ -932,6 +949,35 @@ export async function mountColoursplash(root, opts = {}) {
     const bass=readBass();
     env=bass>env?bass:lerp(env,bass,1-Math.exp(-dt/0.08));
     if(aPlaying){audioHits(bass,now);} bassPrev=bass;
+    if(aPlaying&&AUD.hitMorphMod.on){
+      const m=AUD.hitMorphMod;
+      m._driftRateTarget+=(Math.random()-0.5)*dt*0.8;
+      m._driftRateTarget=Math.max(0.2,Math.min(3,m._driftRateTarget));
+      m._driftRate+=(m._driftRateTarget-m._driftRate)*(1-Math.exp(-dt*0.4));
+      m._driftTarget+=(Math.random()-0.5)*dt*m._driftRate*m.speed*0.5*(m.baseMax-m.baseMin+0.01);
+      m._driftTarget=Math.max(m.baseMin,Math.min(m.baseMax,m._driftTarget));
+      m._base+=(m._driftTarget-m._base)*(1-Math.exp(-dt*m._driftRate*m.speed*0.6));
+      m._base=Math.max(m.baseMin,Math.min(m.baseMax,m._base));
+      if(m._spikePhase==='idle'){
+        m._spikeTimer-=dt;
+        if(m._spikeTimer<=0){
+          m._spikePhase='attack';m._spikePeak=m.spikeMax*(0.6+Math.random()*0.4);
+          m._spikeAttackRate=m._spikePeak/(0.05+Math.random()*0.1);
+          m._spikeTimer=Math.random()*0.8;
+        }
+      } else if(m._spikePhase==='attack'){
+        m._spike=Math.min(m._spikePeak,m._spike+m._spikeAttackRate*dt);
+        if(m._spike>=m._spikePeak){m._spike=m._spikePeak;m._spikePhase='hold';}
+      } else if(m._spikePhase==='hold'){
+        m._spikeTimer-=dt;
+        if(m._spikeTimer<=0){m._spikePhase='decay';m._spikeDecayRate=1+Math.random()*3;}
+      } else if(m._spikePhase==='decay'){
+        m._spike*=Math.exp(-m._spikeDecayRate*dt);
+        if(m._spike<0.005){m._spike=0;m._spikePhase='idle';m._spikeTimer=m.spikeEvery*(0.3+Math.random()*2.2);}
+      }
+      AUD.hitMorph.amt=Math.max(0.05,Math.min(m.spikeMax,m._base+m._spike));
+      sliders['hitMorphAmt']?.();
+    }
     const mi=W('cs-meter'); if(mi) mi.style.width=(env*100).toFixed(0)+'%';
     if(fade){const t=Math.min(1,(now-fade.t0)/fade.dur); uniforms.uMix.value=t*t*(3-2*t); if(t>=1) fade=null;}
     if(S.shiftRate>0&&geo){shiftAcc+=S.shiftRate*dt; if(shiftAcc>=1){shiftFaces(Math.floor(shiftAcc));shiftAcc-=Math.floor(shiftAcc);}}
