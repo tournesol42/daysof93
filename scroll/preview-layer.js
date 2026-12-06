@@ -1,4 +1,4 @@
-// scroll/preview-layer.js  v19
+// scroll/preview-layer.js  v20
 // Base layer: perspective grid canvas (continuous scroll) + preview mesh renderer + base-layer console + keyboard shortcuts
 
 // @0.186/ (no .0) keeps the preview in its own importmap scope so LineMaterial.js
@@ -51,7 +51,7 @@ function _ensureGridCanvas() {
   if (_gridCanvas) return;
   _gridCanvas = document.createElement('canvas');
   _gridCanvas.id = 'scroll-grid-canvas';
-  _gridCanvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;';
+  _gridCanvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;';
   document.body.prepend(_gridCanvas);
   _gridCtx = _gridCanvas.getContext('2d');
   _gridDirty = true;
@@ -113,6 +113,16 @@ function _drawGridCanvas(scrollY) {
   const viewCenter = scrollY + H * 0.5;
   const { zA, zB, t: blendT } = _findZoneBlend(viewCenter, H);
   const _zp = (z, key, def) => (z && z.baseSettings && z.baseSettings[key] != null) ? z.baseSettings[key] : def;
+
+  // Fill background (grid canvas is z-index:0 — it paints the page bg so zone elements stay transparent)
+  const bgFill = zA
+    ? (zB && blendT > 0
+        ? _lerpGridColor(zA._bgColor || '#0A0A0A', zB._bgColor || '#0A0A0A', blendT)
+        : zA._bgColor || '#0A0A0A')
+    : '#0A0A0A';
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = bgFill;
+  ctx.fillRect(0, 0, W, H);
 
   // Blended grid color
   const gridColor = zA
@@ -236,6 +246,13 @@ function _computeGridColor(bgHex) {
   let gridHex = _hslToHex(gridH, gridS, goLight ? GRID_L_LIGHT : GRID_L_DARK);
   if (_wcag(bgLum, _hexLuminance(gridHex)) < GRID_MIN_CONTRAST) gridHex = goLight ? '#ffffff' : '#000000';
   return gridHex;
+}
+
+function _updateBodyBg() {
+  const z0 = _registeredZones[0];
+  const bg = (z0 && z0._bgColor) || '#0A0A0A';
+  document.body.style.background = bg;
+  document.documentElement.style.background = bg;
 }
 
 function _applyGridColor(bgHex) {
@@ -399,6 +416,7 @@ async function _setupZone(cfg) {
     forceWebGL:    cfg.forceWebGL,
     baseDefaults,
     baseSettings:  settings,
+    _bgColor:      settings.bgColor,
     _gridColor:    _computeGridColor(settings.bgColor),
     _pageTop:      undefined,
     _pageH:        undefined,
@@ -418,14 +436,16 @@ async function _setupZone(cfg) {
   };
   _registeredZones.push(z);
 
-  // Apply bg immediately — synchronous, before any async that could fail
-  z.element.style.background = settings.bgColor;
+  // Grid canvas paints the bg; zone elements stay transparent.
+  // Update body/html bg to match zone 0 so iOS overscroll blends correctly.
   _applyGridColor(settings.bgColor);
+  _updateBodyBg();
   _gridDirty = true;
   z.element.addEventListener('plyp-bg', ev => {
-    z.element.style.background = ev.detail;
-    z._gridColor = _computeGridColor(ev.detail);
+    z._bgColor    = ev.detail;
+    z._gridColor  = _computeGridColor(ev.detail);
     _applyGridColor(ev.detail);
+    _updateBodyBg();
     _gridDirty = true; _scheduleRaf();
   });
 
@@ -535,10 +555,11 @@ function _applySettings(z, patch) {
     z.lineMaterial.needsUpdate = true;
   }
   if (patch.bgColor !== undefined) {
-    z.element.style.background = patch.bgColor;
-    _lastBgHex = null; // force grid colour recompute
+    z._bgColor   = patch.bgColor;
+    _lastBgHex   = null; // force grid colour recompute
     z._gridColor = _computeGridColor(patch.bgColor);
     _applyGridColor(patch.bgColor);
+    _updateBodyBg();
     _gridDirty = true;
   }
   if (patch.gridScale !== undefined || patch.gridLineWidth !== undefined) {
@@ -791,7 +812,7 @@ async function _startEngine(z) {
 
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=19'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=31'));
   } catch (e) { console.error('[scroll] Failed to load PLY Player:', e); z.engineMounted = false; return; }
 
   Object.assign(z.element.style, { opacity: '0', transition: 'none', position: 'relative', zIndex: '2' });
