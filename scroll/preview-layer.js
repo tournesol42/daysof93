@@ -1,4 +1,4 @@
-// scroll/preview-layer.js  v20
+// scroll/preview-layer.js  v21
 // Base layer: perspective grid canvas (continuous scroll) + preview mesh renderer + base-layer console + keyboard shortcuts
 
 // @0.186/ (no .0) keeps the preview in its own importmap scope so LineMaterial.js
@@ -131,9 +131,10 @@ function _drawGridCanvas(scrollY) {
         : zA._gridColor || '#ffffff')
     : '#ffffff';
 
-  // Blended scale/lineWidth
+  // Blended scale/lineWidth/opacity
   const gridScale     = _zp(zA,'gridScale',1)     + (_zp(zB,'gridScale',1)     - _zp(zA,'gridScale',1))     * blendT;
   const gridLineWidth = _zp(zA,'gridLineWidth',1)  + (_zp(zB,'gridLineWidth',1) - _zp(zA,'gridLineWidth',1)) * blendT;
+  const gridOpacity   = _zp(zA,'gridOpacity',1)    + (_zp(zB,'gridOpacity',1)   - _zp(zA,'gridOpacity',1))   * blendT;
 
   // Drifting grid params (deterministic function of scrollY)
   const G = GRID_TUNABLE;
@@ -160,42 +161,46 @@ function _drawGridCanvas(scrollY) {
   ctx.lineWidth = gridLineWidth;
   ctx.strokeStyle = gridColor;
 
-  // Horizontal lines (parallax: slide toward horizon as page scrolls down)
-  for (let i = 0; i <= nH; i++) {
-    const t = (i + 1 - phase) / nH;
-    if (t <= 0 || t > 1.001) continue;
-    const tC = Math.min(t, 1);
-    const y = vpY + Math.pow(tC, 1.8) * (H - vpY);
-    ctx.globalAlpha = Math.min(1, 0.47 * (1 - tC * 0.65));
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-  }
+  if (gridOpacity > 0.001) {
+    const go = gridOpacity;
 
-  // Vertical lines (radial from VP, static relative to viewport)
-  ctx.globalAlpha = GRID_LINE_OPACITY;
-  for (let i = 0; i <= nV; i++) {
-    const x = (i / nV) * W;
+    // Horizontal lines (parallax: slide toward horizon as page scrolls down)
+    for (let i = 0; i <= nH; i++) {
+      const t = (i + 1 - phase) / nH;
+      if (t <= 0 || t > 1.001) continue;
+      const tC = Math.min(t, 1);
+      const y = vpY + Math.pow(tC, 1.8) * (H - vpY);
+      ctx.globalAlpha = Math.min(1, 0.47 * (1 - tC * 0.65)) * go;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+
+    // Vertical lines (radial from VP, static relative to viewport)
+    ctx.globalAlpha = GRID_LINE_OPACITY * go;
+    for (let i = 0; i <= nV; i++) {
+      const x = (i / nV) * W;
+      ctx.beginPath();
+      ctx.moveTo(x, H);
+      ctx.lineTo(vpX + (x - vpX) * 0.12, vpY);
+      ctx.stroke();
+    }
+
+    // Horizon axis (slightly tilted)
+    ctx.globalAlpha = 0.48 * go;
     ctx.beginPath();
-    ctx.moveTo(x, H);
-    ctx.lineTo(vpX + (x - vpX) * 0.12, vpY);
+    ctx.moveTo(0, vpY); ctx.lineTo(W, vpY + Math.sin(tilt) * W);
     ctx.stroke();
+
+    // Vertical axis
+    ctx.globalAlpha = 0.42 * go;
+    ctx.beginPath(); ctx.moveTo(vpX, 0); ctx.lineTo(vpX, H); ctx.stroke();
+
+    // VP marker
+    const r = 9;
+    ctx.globalAlpha = GRID_CROSS_OPACITY * go;
+    ctx.beginPath(); ctx.arc(vpX, vpY, r, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(vpX - r - 4, vpY); ctx.lineTo(vpX + r + 4, vpY); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(vpX, vpY - r - 4); ctx.lineTo(vpX, vpY + r + 4); ctx.stroke();
   }
-
-  // Horizon axis (slightly tilted)
-  ctx.globalAlpha = 0.48;
-  ctx.beginPath();
-  ctx.moveTo(0, vpY); ctx.lineTo(W, vpY + Math.sin(tilt) * W);
-  ctx.stroke();
-
-  // Vertical axis
-  ctx.globalAlpha = 0.42;
-  ctx.beginPath(); ctx.moveTo(vpX, 0); ctx.lineTo(vpX, H); ctx.stroke();
-
-  // VP marker
-  const r = 9;
-  ctx.globalAlpha = GRID_CROSS_OPACITY;
-  ctx.beginPath(); ctx.arc(vpX, vpY, r, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(vpX - r - 4, vpY); ctx.lineTo(vpX + r + 4, vpY); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(vpX, vpY - r - 4); ctx.lineTo(vpX, vpY + r + 4); ctx.stroke();
 
   ctx.restore();
 }
@@ -401,6 +406,7 @@ async function _setupZone(cfg) {
     meshLineWidth: bl.meshLineWidth != null ? bl.meshLineWidth : 1,
     gridScale:     bl.gridScale     != null ? bl.gridScale     : 1,
     gridLineWidth: bl.gridLineWidth != null ? bl.gridLineWidth : 1,
+    gridOpacity:   bl.gridOpacity   != null ? bl.gridOpacity   : 1,
   };
 
   const saved    = _lsLoad(zoneId);
@@ -670,6 +676,13 @@ function _buildConsole() {
         <div class="sbl-val" id="sbl-glw-val"></div>
       </div>
     </div>
+    <div class="sbl-row">
+      <div class="sbl-lbl">Opacity</div>
+      <div class="sbl-ctrl">
+        <input id="sbl-go-sl" type="range" min="0" max="1" step="0.01">
+        <div class="sbl-val" id="sbl-go-val"></div>
+      </div>
+    </div>
   </div>
   <div class="sbl-actions">
     <button id="sbl-reset">↺  Reset to defaults</button>
@@ -712,6 +725,7 @@ function _bindConsole() {
   setupSlider('sbl-mlw-sl',  'sbl-mlw-val',  'meshLineWidth', v => v.toFixed(1));
   setupSlider('sbl-gs-sl',   'sbl-gs-val',   'gridScale',     v => v.toFixed(2));
   setupSlider('sbl-glw-sl',  'sbl-glw-val',  'gridLineWidth', v => v.toFixed(1));
+  setupSlider('sbl-go-sl',   'sbl-go-val',   'gridOpacity',   v => v.toFixed(2));
 
   _$('sbl-reset').addEventListener('click', () => {
     if (!_consoleZone) return;
@@ -767,6 +781,7 @@ function _updateConsoleZone(z) {
   _$('sbl-mlw-sl').value  = s.meshLineWidth;  _$('sbl-mlw-val').textContent  = (+s.meshLineWidth).toFixed(1);
   _$('sbl-gs-sl').value   = s.gridScale;      _$('sbl-gs-val').textContent   = (+s.gridScale).toFixed(2);
   _$('sbl-glw-sl').value  = s.gridLineWidth;  _$('sbl-glw-val').textContent  = (+s.gridLineWidth).toFixed(1);
+  _$('sbl-go-sl').value   = s.gridOpacity;    _$('sbl-go-val').textContent   = (+s.gridOpacity).toFixed(2);
 }
 
 function _dlJSON(filename, data) {
@@ -812,7 +827,7 @@ async function _startEngine(z) {
 
   let mountPlyPlayer;
   try {
-    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=31'));
+    ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=32'));
   } catch (e) { console.error('[scroll] Failed to load PLY Player:', e); z.engineMounted = false; return; }
 
   Object.assign(z.element.style, { opacity: '0', transition: 'none', position: 'relative', zIndex: '2' });

@@ -571,9 +571,8 @@ export async function mountColoursplash(root, opts = {}) {
     done();
   }
 
-  // ── Look (zone: sets root bg + dispatches plyp-bg) ──────────────────────────
+  // ── Look (zone: dispatches plyp-bg so grid canvas repaints bg) ──────────────
   function applyLook(){
-    root.style.background=S.bg;
     root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:S.bg}));
     uniforms.uShade.value=S.shading;
     lineMat.color.set(S.lineColor); lineMat.opacity=S.lineOpacity; if(linesObj) linesObj.visible=S.lines;

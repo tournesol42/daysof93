@@ -2086,7 +2086,6 @@ function applyPreset(p, { rebuildFilters = true, morphAudioOnly = false } = {}) 
     $('bg-col-label').textContent   = p.bgColorLabel || bgColor;
   }
   if (bgColor !== prevBg) {
-    root.style.background = bgColor;
     root.dispatchEvent(new CustomEvent('plyp-bg', { detail: bgColor, bubbles: true }));
   }
   if (meshColor !== prevMesh && currentObject && loadType !== 'splat') applyMaterial();
@@ -3197,7 +3196,6 @@ ralPopup.addEventListener('click', e => {
     bgColor = hex;
     $('bg-swatch').style.background = hex;
     $('bg-col-label').textContent = 'RAL ' + code;
-    root.style.background = hex;
     root.dispatchEvent(new CustomEvent('plyp-bg', { detail: hex, bubbles: true }));
   }
   ralPopup.querySelectorAll('.ral-sw').forEach(s => s.classList.remove('selected'));
