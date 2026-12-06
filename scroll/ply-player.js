@@ -3701,6 +3701,7 @@ const _io = new IntersectionObserver(entries => {
     zone._inView = en.isIntersecting;
     zone.update();
     if (zone._inView) zone.requestRender();
+    if (!zone._inView && zone._active) zone.setConsole(false);
   }
 }, { threshold: 0 });
 _io.observe(root);

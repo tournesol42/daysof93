@@ -881,6 +881,7 @@ export async function mountColoursplash(root, opts = {}) {
     renderer.domElement.style.touchAction = consoleOpen ? 'none' : 'pan-y';
   }
   W('cs-sb-tab').onclick=toggleConsole;
+  document.addEventListener('cs-toggle-console', toggleConsole);
 
   // preset file import
   W('cs-preset-input').onchange=e=>{
@@ -910,8 +911,6 @@ export async function mountColoursplash(root, opts = {}) {
       return;
     }
     if(e.metaKey||e.ctrlKey) return;
-    // Z toggles console (no modifier, not in input)
-    if(e.key.toLowerCase()==='z'){toggleConsole();return;}
     // remaining keys only while console is open
     if(!consoleOpen) return;
     if(e.key==='ArrowRight') rotateColors(1);
@@ -958,10 +957,11 @@ export async function mountColoursplash(root, opts = {}) {
     rafId=requestAnimationFrame(frame);
   }
 
-  // IntersectionObserver — pause when off-screen
+  // IntersectionObserver — pause when off-screen; close console if scrolled away
   new IntersectionObserver(entries=>{
     inView=entries[0].isIntersecting;
     if(inView&&!rafId) scheduleRaf();
+    if(!inView&&consoleOpen) toggleConsole();
   },{threshold:0.01}).observe(root);
 
   // tap-to-start audio
