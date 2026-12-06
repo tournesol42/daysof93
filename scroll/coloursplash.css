@@ -43,7 +43,7 @@
   transition: transform 0.18s ease;
   pointer-events: none;
 }
-.cs-zone .cs-console.cs-open {
+.cs-zone .cs-console.open {
   transform: translateX(0);
   pointer-events: all;
 }
