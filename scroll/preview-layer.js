@@ -1,4 +1,4 @@
-// scroll/preview-layer.js  v18
+// scroll/preview-layer.js  v19
 // Base layer: perspective grid canvas (continuous scroll) + preview mesh renderer + base-layer console + keyboard shortcuts
 
 // @0.186/ (no .0) keeps the preview in its own importmap scope so LineMaterial.js
@@ -45,6 +45,7 @@ let _gridCanvas  = null;
 let _gridCtx     = null;
 let _gridScrollY = -1;
 let _gridDirty   = true;
+let _gridPhase   = 0;
 
 function _ensureGridCanvas() {
   if (_gridCanvas) return;
@@ -72,10 +73,20 @@ function _lerpGridColor(h1, h2, t) {
   return 'rgb('+Math.round(r1+(r2-r1)*t)+','+Math.round(g1+(g2-g1)*t)+','+Math.round(b1+(b2-b1)*t)+')';
 }
 
-function _lerpZoneParam(t, key, def) {
-  const a = (_registeredZones[0] && _registeredZones[0].baseSettings[key]) ?? def;
-  const b = (_registeredZones[1] && _registeredZones[1].baseSettings[key]) ?? def;
-  return a + (b - a) * t;
+function _findZoneBlend(viewCenter, H) {
+  const n = _registeredZones.length;
+  if (n === 0) return { zA: null, zB: null, t: 0 };
+  if (n === 1) return { zA: _registeredZones[0], zB: null, t: 0 };
+  // Find the last boundary index k where the blend transition has begun
+  // (zones[k]._pageTop - H/2 <= viewCenter)
+  let k = 0;
+  for (let i = 1; i < n; i++) {
+    if ((_registeredZones[i]._pageTop ?? 0) - H * 0.5 <= viewCenter) k = i;
+  }
+  if (k === 0) return { zA: _registeredZones[0], zB: _registeredZones[1], t: 0 };
+  const zA = _registeredZones[k - 1], zB = _registeredZones[k];
+  const t  = Math.max(0, Math.min(1, (viewCenter - (zB._pageTop ?? 0)) / H + 0.5));
+  return { zA, zB, t };
 }
 
 // ── Main grid canvas draw ─────────────────────────────────────────────────────
@@ -92,29 +103,27 @@ function _drawGridCanvas(scrollY) {
   ctx.save();
   ctx.scale(dpr, dpr);
 
-  // Zone blend: 0 = zone0 fully visible, 1 = zone1 fully visible
-  let blendT = 0;
-  if (_registeredZones.length >= 2) {
-    const z1 = _registeredZones[1];
-    if (z1._pageTop === undefined) z1._pageTop = z1.element.offsetTop;
-    const viewCenter = scrollY + H * 0.5;
-    blendT = Math.max(0, Math.min(1, (viewCenter - z1._pageTop) / H + 0.5));
-  }
-
   // Per-zone lazy offset caching
   for (const z of _registeredZones) {
     if (z._pageTop === undefined) z._pageTop = z.element.offsetTop;
-    if (z._pageH === undefined)   z._pageH   = z.element.offsetHeight || H;
+    if (z._pageH   === undefined) z._pageH   = z.element.offsetHeight || H;
   }
 
+  // N-zone blend: find the pair straddling the view centre
+  const viewCenter = scrollY + H * 0.5;
+  const { zA, zB, t: blendT } = _findZoneBlend(viewCenter, H);
+  const _zp = (z, key, def) => (z && z.baseSettings && z.baseSettings[key] != null) ? z.baseSettings[key] : def;
+
   // Blended grid color
-  const c0 = (_registeredZones[0] && _registeredZones[0]._gridColor) || '#ffffff';
-  const c1 = (_registeredZones[1] && _registeredZones[1]._gridColor) || '#ffffff';
-  const gridColor = _lerpGridColor(c0, c1, blendT);
+  const gridColor = zA
+    ? (zB && blendT > 0
+        ? _lerpGridColor(zA._gridColor || '#ffffff', zB._gridColor || '#ffffff', blendT)
+        : zA._gridColor || '#ffffff')
+    : '#ffffff';
 
   // Blended scale/lineWidth
-  const gridScale     = _lerpZoneParam(blendT, 'gridScale', 1);
-  const gridLineWidth = _lerpZoneParam(blendT, 'gridLineWidth', 1);
+  const gridScale     = _zp(zA,'gridScale',1)     + (_zp(zB,'gridScale',1)     - _zp(zA,'gridScale',1))     * blendT;
+  const gridLineWidth = _zp(zA,'gridLineWidth',1)  + (_zp(zB,'gridLineWidth',1) - _zp(zA,'gridLineWidth',1)) * blendT;
 
   // Drifting grid params (deterministic function of scrollY)
   const G = GRID_TUNABLE;
@@ -128,9 +137,12 @@ function _drawGridCanvas(scrollY) {
   const vpX = W * Math.max(0.2, Math.min(0.8, vpXFrac));
   const vpY = H * Math.max(0.35, Math.min(0.80, vpYFrac));
 
-  // Parallax phase: how many line-spacings we've scrolled
-  const rawPhase = (scrollY * G.parallax) / lineSpacing;
-  const phase = rawPhase - Math.floor(rawPhase);
+  // Integrated parallax phase: accumulate scroll increments so drifting lineSpacing doesn't
+  // cause the lines to jump or reverse far down the page
+  if (_gridScrollY >= 0) {
+    _gridPhase = ((_gridPhase + (scrollY - _gridScrollY) * G.parallax / lineSpacing) % 1 + 1) % 1;
+  }
+  const phase = _gridPhase;
 
   const nH = Math.max(2, Math.round(18 / gridScale));
   const nV = Math.max(2, Math.round(16 / gridScale));

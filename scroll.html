@@ -4,18 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: grid-canvas-v29 -->
+<!-- build: grid-canvas-v30 -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="/scroll/ply-player.css?v=29">
-<link rel="stylesheet" href="/scroll/coloursplash.css?v=29">
+<link rel="stylesheet" href="/scroll/ply-player.css?v=30">
+<link rel="stylesheet" href="/scroll/coloursplash.css?v=30">
 <!-- Preload preview renderer's Three.js (plain WebGL, no WebGPU, works on all iPhones) -->
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js" crossorigin>
-<script src="/scroll/colorpicker.js?v=29" defer></script>
+<script src="/scroll/colorpicker.js?v=30" defer></script>
 <style>
 :root {
   --line:   rgba(255,255,255,0.18);
@@ -126,7 +126,7 @@ html, body { margin: 0; padding: 0; background: #0A0A0A; }
 })();
 </script>
 <script type="module">
-import { initPreviewLayer } from '/scroll/preview-layer.js?v=29';
+import { initPreviewLayer } from '/scroll/preview-layer.js?v=30';
 const q = new URLSearchParams(location.search);
 const S = window.DO93_SCROLL;
 
@@ -149,6 +149,21 @@ const S = window.DO93_SCROLL;
   }, { threshold: 0.01 });
   io.observe(el);
 })();
+
+// ?testzones=10: inject 8 placeholder zones for N-zone grid testing
+const _tzCfg = [];
+if (q.get('testzones') === '10') {
+  const _tzColors = ['#1a237e','#4a148c','#1b5e20','#e65100','#880e4f','#006064','#37474f','#bf360c'];
+  _tzColors.forEach((bg, i) => {
+    const el = document.createElement('section');
+    el.className = 'scroll-zone scroll-placeholder';
+    el.id = `zone-test-${i}`;
+    el.dataset.zone = `test-${i}`;
+    el.textContent = `TEST ZONE ${i + 3}`;
+    document.body.appendChild(el);
+    _tzCfg.push({ element: el, skipPreview: true, baseLayer: { bgColor: bg } });
+  });
+}
 
 initPreviewLayer([
   {
@@ -175,6 +190,7 @@ initPreviewLayer([
       bgColor: '#E9E5D8',
     },
   },
+  ..._tzCfg,
 ]);
 </script>
 </body>
