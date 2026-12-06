@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v22
+// scroll/coloursplash.js  v23
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -6,7 +6,7 @@
 const THREE_URL = 'https://cdn.jsdelivr.net/npm/three@0.186.0/build/three.module.js';
 const ADDONS    = 'https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/';
 const MAXC = 8, NSLOTS = 20;
-const MAX_TAPS = 16;
+const MAX_TAPS = 16, MAX_FTAPS = 12;
 const CON_MAX = 40, CON_SEGS = 8000;
 
 // ── OKLCH helpers (ported verbatim from source) ─────────────────────────────
@@ -89,6 +89,8 @@ export async function mountColoursplash(root, opts = {}) {
     lines:true, lineColor:'#1E1E1E', lineOpacity:0.7, bg:'#E9E5D8',
     autoRotate:true, rotSpeed:0.25, scale:1, draftColor:'#1E1E1E',
     echoOn:true, echoTaps:6, echoDelay:0.12, echoFeedback:0.75, echoOpacity:0.6, echoParts:'all',
+    fEchoOn:false, fEchoTaps:4, fEchoDelay:0.15, fEchoFeedback:0.6, fEchoOpacity:0.5,
+    fEchoParts:'random', fEchoAmount:0.3, fEchoSeed:5, fEchoColor:'past',
     conOn:true, conCount:8, conLength:3, conSeed:21, conOpacity:0.45, conMarks:true,
   };
   const S = JSON.parse(JSON.stringify(DEFAULTS));
@@ -311,6 +313,7 @@ export async function mountColoursplash(root, opts = {}) {
     const a=geo.attributes.aSel.array; for(let t=0;t<triFace.length;t++){const s=faceSel[triFace[t]]; a[t*3]=a[t*3+1]=a[t*3+2]=s;}
     geo.attributes.aSel.needsUpdate=true;
     if(S.echoParts==='selected'&&featEdges.length) rebuildEchoEdges();
+    if(S.fEchoParts==='selected'&&faceTris.length) rebuildFaceEchoes();
     W('cs-st-sel').textContent=faceSel.reduce((a,b)=>a+b,0);
   }
 
@@ -326,7 +329,7 @@ export async function mountColoursplash(root, opts = {}) {
     assignAreas(); rollShades(S.shadeSeed);
     const cols=computeFaceColors(); writeColAttr('aColA',cols); writeColAttr('aColB',cols); uniforms.uMix.value=1; fade=null;
     writeSel(); applyLook();
-    history.length=0; lastSnapVersion=-1; rebuildEchoEdges(); pickConEdges(); if(!conObj) rebuildCon();
+    history.length=0; lastSnapVersion=-1; rebuildEchoEdges(); rebuildFaceEchoes(); pickConEdges(); if(!conObj) rebuildCon();
     W('cs-st-mesh').textContent=name; W('cs-st-faces').textContent=faceTris.length.toLocaleString(); W('cs-st-tris').textContent=triFace.length.toLocaleString();
   }
   function demoMesh(){
@@ -447,7 +450,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(shapeVersion!==lastSnapVersion){lastSnap=offs?offs.slice():null; lastSnapVersion=shapeVersion;}
     pivot.updateMatrixWorld(true); camera.updateMatrixWorld(true);
     _hm.multiplyMatrices(camera.matrixWorldInverse,pivot.matrixWorld);
-    history.push({t:now,m:Float32Array.from(_hm.elements),offs:lastSnap});
+    history.push({t:now,m:Float32Array.from(_hm.elements),offs:lastSnap,fc:S.fEchoOn&&fEchoFaces.length?snapFaceCols():null});
     while(history.length>2&&now-history[0].t>8000) history.shift();
   }
   function sampleHistory(t){
@@ -475,6 +478,59 @@ export async function mountColoursplash(root, opts = {}) {
       }
     }
     echoObj.geometry.attributes.position.needsUpdate=true; echoObj.geometry.attributes.color.needsUpdate=true;
+  }
+
+  // ── Colour echoes — solid face copies at earlier moments ─────────────────────
+  const fEchoMat=new THREE.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,side:THREE.DoubleSide});
+  let fEchoObj=null,fEchoFaces=[],fEchoTris=[];
+  function rebuildFaceEchoes(){
+    if(fEchoObj){scene.remove(fEchoObj);fEchoObj.geometry.dispose();fEchoObj=null;}
+    fEchoFaces=[];fEchoTris=[]; if(!faceTris.length) return;
+    const nF=faceTris.length;
+    if(S.fEchoParts==='selected'){if(faceSel) for(let f=0;f<nF;f++) if(faceSel[f]) fEchoFaces.push(f);}
+    else if(S.fEchoParts==='random'){
+      const R=rng(S.fEchoSeed),idx=Array.from({length:nF},(_,i)=>i);
+      for(let i=nF-1;i>0;i--){const j=Math.floor(R()*(i+1));[idx[i],idx[j]]=[idx[j],idx[i]];}
+      fEchoFaces=idx.slice(0,Math.max(1,Math.round(nF*S.fEchoAmount)));
+    }else fEchoFaces=Array.from({length:nF},(_,i)=>i);
+    fEchoFaces.forEach((f,fi)=>{for(const t of faceTris[f]) fEchoTris.push(t,fi);});
+    for(const h of history) h.fc=null;
+    const nT=fEchoTris.length/2; if(!nT) return;
+    const g=new THREE.BufferGeometry(),nVt=nT*3*MAX_FTAPS;
+    g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(nVt*3),3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color',   new THREE.BufferAttribute(new Float32Array(nVt*4),4).setUsage(THREE.DynamicDrawUsage));
+    fEchoObj=new THREE.Mesh(g,fEchoMat); fEchoObj.frustumCulled=false; fEchoObj.renderOrder=1; scene.add(fEchoObj);
+  }
+  function snapFaceCols(){
+    const A=geo.attributes.aColA.array,B=geo.attributes.aColB.array,m=uniforms.uMix.value,out=new Float32Array(fEchoFaces.length*3);
+    fEchoFaces.forEach((f,i)=>{const v=faceTris[f][0]*9; for(let c=0;c<3;c++) out[i*3+c]=A[v+c]+(B[v+c]-A[v+c])*m;});
+    return out;
+  }
+  function updateFaceEchoes(now,delayMul){
+    if(!fEchoObj) return;
+    const pos=fEchoObj.geometry.attributes.position.array,col=fEchoObj.geometry.attributes.color.array;
+    const taps=S.fEchoOn?Math.max(0,Math.min(MAX_FTAPS,Math.round(S.fEchoTaps))):0;
+    const nowCols=taps&&S.fEchoColor!=='past'?snapFaceCols():null;
+    draftCol.set(S.draftColor);
+    const nT=fEchoTris.length/2; let p=0,c=0;
+    for(let k=1;k<=MAX_FTAPS;k++){
+      const h=k<=taps?sampleHistory(now-k*S.fEchoDelay*1000*delayMul):null;
+      if(!h){pos.fill(0,p,p+nT*9);col.fill(0,c,c+nT*12);p+=nT*9;c+=nT*12;continue;}
+      const a=S.fEchoOpacity*Math.pow(S.fEchoFeedback,k-1);
+      const e=_em.fromArray(h.m).premultiply(camera.matrixWorld).elements,o=h.offs;
+      const fc=S.fEchoColor==='past'?(h.fc||nowCols||snapFaceCols()):nowCols;
+      for(let i=0;i<nT;i++){
+        const t=fEchoTris[i*2],fi=fEchoTris[i*2+1];
+        const r2=S.fEchoColor==='line'?draftCol.r:fc[fi*3],g2=S.fEchoColor==='line'?draftCol.g:fc[fi*3+1],b2=S.fEchoColor==='line'?draftCol.b:fc[fi*3+2];
+        for(let j=0;j<3;j++){
+          const w=vWeld[t*3+j];
+          const x=basePos[w*3]+(o?o[w*3]:0),y=basePos[w*3+1]+(o?o[w*3+1]:0),z=basePos[w*3+2]+(o?o[w*3+2]:0);
+          pos[p++]=e[0]*x+e[4]*y+e[8]*z+e[12]; pos[p++]=e[1]*x+e[5]*y+e[9]*z+e[13]; pos[p++]=e[2]*x+e[6]*y+e[10]*z+e[14];
+          col[c++]=r2;col[c++]=g2;col[c++]=b2;col[c++]=a;
+        }
+      }
+    }
+    fEchoObj.geometry.attributes.position.needsUpdate=true; fEchoObj.geometry.attributes.color.needsUpdate=true;
   }
 
   // ── Construction lines ───────────────────────────────────────────────────────
@@ -581,7 +637,7 @@ export async function mountColoursplash(root, opts = {}) {
 
   // ── Audio ─────────────────────────────────────────────────────────────────────
   let actx=null,analyser=null,abuf=null,asrc=null,aPlaying=false,aLoop=true;
-  let fdata=null, bassPrev=0;
+  let fdata=null, bassPrev=0, bassF=0;
   const lastHit={};
   const AUD={
     hitRotate:{thr:0.55,amt:0},
@@ -591,11 +647,32 @@ export async function mountColoursplash(root, opts = {}) {
     envMorph: {thr:0.10,amt:0,resp:0.5},
     envEcho:  {thr:0.10,amt:0,resp:0.5},
     hitMorph: {thr:0.55,amt:0},
-    hitMorphMod:{on:true,baseMin:0.05,baseMax:0.4,spikeMax:4,spikeEvery:12,speed:1,
-      _base:0.2,_driftTarget:0.2,_driftRate:1,_driftRateTarget:1,
-      _spike:0,_spikePhase:'idle',_spikeTimer:12,_spikePeak:0,_spikeAttackRate:0,_spikeDecayRate:2},
-    minGap:120,morphDir:'fwd',morphLag:0.4,
+    minGap:120, morphDir:'fwd', morphLag:0.4,
+    morphOn:true,
+    simple:{style:'both',amount:0.3,wild:0.5},
+    attack:0, release:0,
+    amtMod:{on:true,baseMin:0.05,baseMax:0.4,spikeMax:4,every:12,speed:1,hand:0},
   };
+  const MOD={drift:0.3,dTarget:0.3,dT:0,rate:1,rTarget:1,rT:0,spike:0,phase:'idle',att:0.1,hold:0,fall:2,peak:0,next:0};
+  function amtModStep(dt,now){
+    const m=AUD.amtMod; if(!m.on||!aPlaying||!AUD.morphOn) return;
+    MOD.rT-=dt; if(MOD.rT<=0){MOD.rTarget=0.2*Math.pow(15,Math.random());MOD.rT=2+Math.random()*6;}
+    MOD.rate+=(MOD.rTarget-MOD.rate)*(1-Math.exp(-dt/1.5));
+    const sp=MOD.rate*m.speed;
+    MOD.dT-=dt*sp; if(MOD.dT<=0){MOD.dTarget=Math.pow(Math.random(),1.6);MOD.dT=0.5+Math.random()*2.5;}
+    MOD.drift+=(MOD.dTarget-MOD.drift)*(1-Math.exp(-dt*sp/0.8));
+    const lo=Math.min(m.baseMin,m.baseMax),hi=Math.max(m.baseMin,m.baseMax);
+    const base=lo+(hi-lo)*MOD.drift;
+    const gap=()=>now+m.every*1000*(0.3+Math.random()*2.2);
+    if(!MOD.next) MOD.next=gap();
+    if(MOD.phase==='idle'&&now>=MOD.next){MOD.phase='att';MOD.peak=m.spikeMax*(0.6+0.4*Math.random());MOD.att=0.05+Math.random()*0.1;MOD.hold=Math.random()*0.8;MOD.fall=1+Math.random()*3;}
+    if(MOD.phase==='att'){MOD.spike+=dt/MOD.att; if(MOD.spike>=1){MOD.spike=1;MOD.phase='hold';}}
+    else if(MOD.phase==='hold'){MOD.hold-=dt; if(MOD.hold<=0) MOD.phase='fall';}
+    else if(MOD.phase==='fall'){MOD.spike*=Math.exp(-dt*4/MOD.fall); if(MOD.spike<0.01){MOD.spike=0;MOD.phase='idle';MOD.next=gap();}}
+    const v=base+(Math.max(base,MOD.peak)-base)*MOD.spike;
+    const inp=wrap.querySelector('#cs-hitMorphAmt'); if(inp&&inp.matches(':active')) return;
+    AUD.hitMorph.amt=Math.max(0.05,Math.min(4,v)); sliders.hitMorphAmt&&sliders.hitMorphAmt();
+  }
   function ensureCtx(){
     if(!actx){
       actx=opts.audioCtx||new(window.AudioContext||window.webkitAudioContext)();
@@ -641,10 +718,19 @@ export async function mountColoursplash(root, opts = {}) {
     else{morphTarget+=step*pingDir; if(morphTarget>=nF-1){morphTarget=nF-1;pingDir=-1;} if(morphTarget<=0){morphTarget=0;pingDir=1;}}
     morphActive=true;
   }
+  function applySimple(){
+    const{style,amount:a,wild:w}=AUD.simple,glide=style!=='jumps',jumps=style!=='glide';
+    AUD.envMorph.amt=glide?a:0; AUD.envMorph.thr=0.1;
+    const m=AUD.amtMod; m.on=jumps&&w>0;
+    m.baseMin=0.05; m.baseMax=0.1+a*1.4; m.spikeMax=Math.min(4,1+w*3); m.every=Math.round(30-w*24); m.speed=0.5+w;
+    AUD.hitMorph.amt=jumps?(m.on?m.baseMax:0.1+a*1.9):0; m.hand=AUD.hitMorph.amt;
+    if(m.on) MOD.next=0;
+    syncUI();
+  }
   function audioHits(bass,now){
     const fire=(key,fn)=>{const r=AUD[key]; if(r.amt<=0)return; if(bass>=r.thr&&bassPrev<r.thr&&now-(lastHit[key]||0)>AUD.minGap){lastHit[key]=now;fn(r.amt);}};
-    const morphing=(AUD.envMorph.amt>0||AUD.hitMorph.amt>0)&&filled().length>=2;
-    if(filled().length>=2) fire('hitMorph',a=>morphDirStep(a));
+    const morphing=AUD.morphOn&&(AUD.envMorph.amt>0||AUD.hitMorph.amt>0)&&filled().length>=2;
+    if(AUD.morphOn&&filled().length>=2) fire('hitMorph',a=>morphDirStep(a));
     if(!morphing) fire('hitRotate',a=>rotateColors(Math.max(1,Math.round(a))));
     if(!morphing) fire('hitShades',a=>{if(Math.random()<a) shuffleShades();});
     fire('hitShift',a=>shiftFaces(a));
@@ -664,9 +750,8 @@ export async function mountColoursplash(root, opts = {}) {
   }
   function shapeFits(p){return p&&p.shape&&offs&&p.shape.length===offs.length;}
   function recall(p){
-    const prevArea=S.areaSeed,prevN=S.nColors,prevShade=S.shadeSeed,prevCon=S.conSeed,prevParts=S.echoParts;
+    const prevArea=S.areaSeed,prevN=S.nColors,prevShade=S.shadeSeed,prevCon=S.conSeed,prevParts=S.echoParts,prevF=S.fEchoParts+'|'+S.fEchoAmount+'|'+S.fEchoSeed;
     for(const k of Object.keys(DEFAULTS)) if(p[k]!==undefined) S[k]=JSON.parse(JSON.stringify(p[k]));
-    if(p.hitMorph){AUD.hitMorph.thr=p.hitMorph.thr;if(!AUD.hitMorphMod?.on)AUD.hitMorph.amt=p.hitMorph.amt;}
     if(presetCam&&p.cam){camera.position.fromArray(p.cam); if(p.camTarget) controls.target.fromArray(p.camTarget);}
     if(geo){
       if(S.areaSeed!==prevArea||S.nColors!==prevN) assignAreas();
@@ -676,6 +761,7 @@ export async function mountColoursplash(root, opts = {}) {
     }
     if(geo&&S.conSeed!==prevCon) pickConEdges();
     if(geo&&S.echoParts!==prevParts) rebuildEchoEdges();
+    if(geo&&S.fEchoParts+'|'+S.fEchoAmount+'|'+S.fEchoSeed!==prevF) rebuildFaceEchoes();
     applyLook(); syncUI();
   }
   const filled=()=>presets.map((p,i)=>p?i:-1).filter(i=>i>=0);
@@ -696,7 +782,7 @@ export async function mountColoursplash(root, opts = {}) {
     const pair=f[i0]+'>'+f[i1]+':'+meshId;
     if(pair!==morphPair){writeColAttr('aColA',presetColors(f[i0]));writeColAttr('aColB',presetColors(f[i1]));morphPair=pair;fade=null;}
     uniforms.uMix.value=t;
-    for(const k of['shading','lineOpacity','rotSpeed','scale','echoDelay','echoFeedback','echoOpacity','conLength','conOpacity'])
+    for(const k of['shading','lineOpacity','rotSpeed','scale','echoDelay','echoFeedback','echoOpacity','conLength','conOpacity','fEchoDelay','fEchoFeedback','fEchoOpacity'])
       if(A[k]!==undefined&&B[k]!==undefined) S[k]=lerp(A[k],B[k],t);
     S.bg=lerpHex(A.bg,B.bg,t); S.lineColor=lerpHex(A.lineColor,B.lineColor,t);
     if(A.draftColor&&B.draftColor) S.draftColor=lerpHex(A.draftColor,B.draftColor,t);
@@ -711,6 +797,7 @@ export async function mountColoursplash(root, opts = {}) {
   function applySession(st){
     if(Array.isArray(st.presets)){presets=st.presets.concat(new Array(NSLOTS).fill(null)).slice(0,NSLOTS); savePresetsLocal();}
     if(st.audio) for(const k of Object.keys(AUD)) if(st.audio[k]!==undefined) AUD[k]=typeof AUD[k]==='object'?{...AUD[k],...st.audio[k]}:st.audio[k];
+    AUD.morphOn=true; // website rule: auto morph always on
     if(st.current) recall(st.current);
     // Always apply session camera regardless of presetCam
     if(st.current?.cam){camera.position.fromArray(st.current.cam); if(st.current.camTarget) controls.target.fromArray(st.current.camTarget);}
@@ -785,6 +872,17 @@ export async function mountColoursplash(root, opts = {}) {
   slider(sb,'echoDelay','Delay time',0.01,1,0.005,v=>Math.round(v*1000)+' ms',()=>S.echoDelay,v=>S.echoDelay=v);
   slider(sb,'echoFeedback','Feedback',0,1,0.01,pct,()=>S.echoFeedback,v=>S.echoFeedback=v);
   slider(sb,'echoOpacity','Opacity',0,1,0.01,pct,()=>S.echoOpacity,v=>S.echoOpacity=v);
+  note(sb,'Colour echoes — solid face copies at earlier moments, in their colours of that moment');
+  row(sb,'Colour echoes',`<button class="toggle-btn" id="cs-fecho-btn">OFF</button>`); $('cs-fecho-btn').onclick=()=>{S.fEchoOn=!S.fEchoOn; if(S.fEchoOn) for(const h of history) h.fc=null; syncUI();};
+  sliders.fechoBtn=()=>{$('cs-fecho-btn').textContent=S.fEchoOn?'ON':'OFF';$('cs-fecho-btn').classList.toggle('on',S.fEchoOn);};
+  selectRow(sb,'Faces','cs-fecho-parts',[['random','Random faces'],['all','Whole mesh'],['selected','Selected faces']],()=>S.fEchoParts,v=>{S.fEchoParts=v;rebuildFaceEchoes();});
+  slider(sb,'fEchoAmount','Amount (random)',0.02,1,0.01,pct,()=>S.fEchoAmount,v=>S.fEchoAmount=v,()=>{if(S.fEchoParts==='random') rebuildFaceEchoes();});
+  btns(sb,[['New faces',()=>{S.fEchoSeed=(Math.random()*1e9)|0;rebuildFaceEchoes();}]]);
+  selectRow(sb,'Colour','cs-fecho-col',[['past','Colour of that moment'],['now','Current colour'],['line','Line colour']],()=>S.fEchoColor,v=>S.fEchoColor=v);
+  slider(sb,'fEchoTaps','Taps',1,MAX_FTAPS,1,f0,()=>S.fEchoTaps,v=>S.fEchoTaps=v);
+  slider(sb,'fEchoDelay','Delay time',0.01,1,0.005,v=>Math.round(v*1000)+' ms',()=>S.fEchoDelay,v=>S.fEchoDelay=v);
+  slider(sb,'fEchoFeedback','Feedback',0,1,0.01,pct,()=>S.fEchoFeedback,v=>S.fEchoFeedback=v);
+  slider(sb,'fEchoOpacity','Opacity',0,1,0.01,pct,()=>S.fEchoOpacity,v=>S.fEchoOpacity=v);
   note(sb,'Construction lines — guides, fans, dimensions and datum lines that follow the mesh');
   row(sb,'Lines',`<button class="toggle-btn" id="cs-con-btn">ON</button><button class="toggle-btn" id="cs-con-marks">MARKS</button>`);
   $('cs-con-btn').onclick=()=>{S.conOn=!S.conOn;syncUI();}; $('cs-con-marks').onclick=()=>{S.conMarks=!S.conMarks;syncUI();};
@@ -815,36 +913,22 @@ export async function mountColoursplash(root, opts = {}) {
   row(sb,'Transport',`<button class="toggle-btn" id="cs-audio-play">PLAY</button><button class="toggle-btn on" id="cs-audio-loop">LOOP</button><div class="meter"><i id="cs-meter"></i></div>`);
   $('cs-audio-play').onclick=()=>aPlaying?stopAudio():startAudio();
   $('cs-audio-loop').onclick=()=>{aLoop=!aLoop;if(asrc)asrc.loop=aLoop;$('cs-audio-loop').classList.toggle('on',aLoop);};
+  note(sb,'Overall envelope on the bass signal — shapes every route (0 ms = instant)');
+  slider(sb,'audAttack','Attack (all)',0,500,1,v=>f0(v)+' ms',()=>AUD.attack,v=>AUD.attack=v);
+  slider(sb,'audRelease','Release (all)',0,2000,5,v=>f0(v)+' ms',()=>AUD.release,v=>AUD.release=v);
   function route(parent,key,label,amtMax,amtStep,amtFmt,thrUsed=true,respUsed=false){
     const d=document.createElement('div');d.className='route';d.innerHTML=`<div class="c-sub">${label}</div>`;parent.appendChild(d);
     if(thrUsed) slider(d,key+'Thr','<span class="mini">THR</span>',0,1,0.01,f2,()=>AUD[key].thr,v=>AUD[key].thr=v);
-    slider(d,key+'Amt','<span class="mini">AMT</span>',0,amtMax,amtStep,amtFmt,()=>AUD[key].amt,v=>AUD[key].amt=v);
+    slider(d,key+'Amt','<span class="mini">AMT</span>',0,amtMax,amtStep,amtFmt,()=>AUD[key].amt,v=>{AUD[key].amt=v; if(key==='hitMorph'){AUD.amtMod.hand=v;if(AUD.amtMod.on){AUD.amtMod.baseMax=v;sliders.modBaseMax&&sliders.modBaseMax();}}});
     if(respUsed) slider(d,key+'Resp','<span class="mini">RESP</span>',0,1,0.01,v=>v<0.15?'smooth':v>0.85?'tight':pct(v),()=>AUD[key].resp??0.5,v=>AUD[key].resp=v);
+    return d;
   }
   route(sb,'hitRotate','Bass hit → rotate colours (steps)',4,1,v=>v<0.5?'off':f0(v));
   route(sb,'hitShades','Bass hit → shuffle shades (chance)',1,0.01,v=>v<=0?'off':pct(v));
   route(sb,'hitShift', 'Bass hit → face shifts (faces)',40,1,v=>v<0.5?'off':f0(v));
   route(sb,'envScale', 'Bass level → scale',1,0.01,v=>v<=0?'off':f2(v),true,true);
-  route(sb,'envMorph', 'Bass level → preset morph (speed, presets/s)',20,0.05,v=>v<=0?'off':f2(v),true,true);
   route(sb,'envEcho',  'Bass level → echo delay (stretch)',4,0.01,v=>v<=0?'off':f2(v),true,true);
-  route(sb,'hitMorph', 'Bass hit → preset morph jump (presets)',4,0.05,v=>v<=0?'off':f2(v));
-  {
-    const hmDiv=sb.lastElementChild;
-    const hmAmtInp=hmDiv.querySelectorAll('input[type=range]')[1];
-    const origHmAmt=hmAmtInp.oninput;
-    hmAmtInp.oninput=e=>{origHmAmt.call(hmAmtInp,e);if(AUD.hitMorphMod.on)AUD.hitMorphMod.baseMax=parseFloat(hmAmtInp.value);};
-    row(hmDiv,'Random amt',`<button class="toggle-btn" id="cs-hmmod-btn">${AUD.hitMorphMod.on?'ON':'OFF'}</button>`);
-    $('cs-hmmod-btn').classList.toggle('on',AUD.hitMorphMod.on);
-    $('cs-hmmod-btn').onclick=()=>{const m=AUD.hitMorphMod;m.on=!m.on;$('cs-hmmod-btn').textContent=m.on?'ON':'OFF';$('cs-hmmod-btn').classList.toggle('on',m.on);};
-    slider(hmDiv,'hmModBaseMin','<span class="mini">Base min</span>',0,1,0.01,f2,()=>AUD.hitMorphMod.baseMin,v=>AUD.hitMorphMod.baseMin=v);
-    slider(hmDiv,'hmModBaseMax','<span class="mini">Base max</span>',0,4,0.05,f2,()=>AUD.hitMorphMod.baseMax,v=>AUD.hitMorphMod.baseMax=v);
-    slider(hmDiv,'hmModSpikeMax','<span class="mini">Spike max</span>',0,4,0.05,f2,()=>AUD.hitMorphMod.spikeMax,v=>AUD.hitMorphMod.spikeMax=v);
-    slider(hmDiv,'hmModEvery','<span class="mini">Spike every</span>',2,60,1,sec,()=>AUD.hitMorphMod.spikeEvery,v=>AUD.hitMorphMod.spikeEvery=v);
-    slider(hmDiv,'hmModSpeed','<span class="mini">Speed</span>',0.1,3,0.05,f1,()=>AUD.hitMorphMod.speed,v=>AUD.hitMorphMod.speed=v);
-  }
   slider(sb,'minGap','Min gap (hits)',10,1000,5,v=>f0(v)+' ms',()=>AUD.minGap,v=>AUD.minGap=v);
-  selectRow(sb,'Morph dir','cs-morph-dir',[['fwd','Forward'],['bwd','Backward'],['ping','Ping-pong']],()=>AUD.morphDir,v=>AUD.morphDir=v);
-  slider(sb,'morphLag','Morph lag',0,3,0.05,sec,()=>AUD.morphLag,v=>AUD.morphLag=v);
 
   // PRESETS section
   sb=section('presets','Presets');
@@ -856,6 +940,28 @@ export async function mountColoursplash(root, opts = {}) {
   slider(sb,'morph','Morph',0,100,0.1,v=>f0(v)+'%',
     ()=>{const n=filled().length;return n>=2?(((morphPos%n)+n)%n)/n*100:0;},
     v=>{const n=filled().length;if(n<2)return;morphPos=morphTarget=v/100*n;morphActive=true;applyMorph(morphPos);syncUI(true);});
+  // Auto morph controls — amorph-btn hidden per website rule (AUD.morphOn always true)
+  note(sb,'Auto morph — the music moves through the presets.');
+  selectRow(sb,'Style','cs-m-style',[['both','Glide + jumps'],['glide','Glide'],['jumps','Jumps']],()=>AUD.simple.style,v=>{AUD.simple.style=v;applySimple();});
+  slider(sb,'mAmount','Amount',0,1,0.01,pct,()=>AUD.simple.amount,v=>{AUD.simple.amount=v;applySimple();});
+  slider(sb,'mWild','Wildness',0,1,0.01,v=>v<=0?'steady':pct(v),()=>AUD.simple.wild,v=>{AUD.simple.wild=v;applySimple();});
+  selectRow(sb,'Direction','cs-m-dir',[['fwd','Forward'],['bwd','Backward'],['ping','Ping-pong']],()=>AUD.morphDir,v=>AUD.morphDir=v);
+  row(sb,'Details',`<button class="toggle-btn" id="cs-madv-btn">SHOW</button>`);
+  const advBox=document.createElement('div');advBox.style.display='none';advBox.style.flexDirection='column';advBox.style.gap='6px';sb.appendChild(advBox);
+  $('cs-madv-btn').onclick=()=>{const on=advBox.style.display==='none';advBox.style.display=on?'flex':'none';$('cs-madv-btn').textContent=on?'HIDE':'SHOW';$('cs-madv-btn').classList.toggle('on',on);};
+  route(advBox,'envMorph','Bass level → glide (presets per second)',20,0.05,v=>v<=0?'off':f2(v),true,true);
+  {const rd=route(advBox,'hitMorph','Bass hit → jump (presets per hit)',4,0.05,v=>v<=0?'off':f2(v));
+   row(rd,'<span class="mini">RANDOM JUMPS</span>',`<button class="toggle-btn" id="cs-mod-btn">ON</button>`);
+   $('cs-mod-btn').classList.toggle('on',AUD.amtMod.on);
+   $('cs-mod-btn').onclick=()=>{const m=AUD.amtMod;m.on=!m.on;if(m.on){m.hand=AUD.hitMorph.amt;MOD.next=0;}else{AUD.hitMorph.amt=m.hand;}syncUI();};
+   sliders.modBtn=()=>{$('cs-mod-btn').textContent=AUD.amtMod.on?'ON':'OFF';$('cs-mod-btn').classList.toggle('on',AUD.amtMod.on);};
+   slider(rd,'modBaseMin','<span class="mini">BASE MIN</span>',0.05,2,0.05,f2,()=>AUD.amtMod.baseMin,v=>AUD.amtMod.baseMin=v);
+   slider(rd,'modBaseMax','<span class="mini">BASE MAX</span>',0.05,4,0.05,f2,()=>AUD.amtMod.baseMax,v=>AUD.amtMod.baseMax=v);
+   slider(rd,'modSpikeMax','<span class="mini">SPIKE MAX</span>',0.5,4,0.05,f2,()=>AUD.amtMod.spikeMax,v=>AUD.amtMod.spikeMax=v);
+   slider(rd,'modEvery','<span class="mini">SPIKE EVERY</span>',2,60,1,v=>f0(v)+' s',()=>AUD.amtMod.every,v=>{AUD.amtMod.every=v;if(MOD.phase==='idle')MOD.next=0;});
+   slider(rd,'modSpeed','<span class="mini">SPEED</span>',0.1,3,0.05,f2,()=>AUD.amtMod.speed,v=>AUD.amtMod.speed=v);
+  }
+  slider(advBox,'morphLag','Morph lag',0,3,0.05,sec,()=>AUD.morphLag,v=>AUD.morphLag=v);
   function renderPresets(){
     grid.innerHTML='';
     presets.forEach((p,i)=>{
@@ -875,8 +981,8 @@ export async function mountColoursplash(root, opts = {}) {
     for(let i=0;i<MAXC;i++){const d=$('cs-base-'+i);d.style.background=S.colors[i];d.classList.toggle('off',i>=S.nColors);}
     const sw=(id,hex)=>{$(id).style.background=toHex(hex);$(id+'-lbl').textContent=ralLabel(toHex(hex));};
     sw('cs-bg-sw',S.bg);sw('cs-line-sw',S.lineColor);sw('cs-draft-sw',S.draftColor);
-    const tg=(id,on)=>{$(id).textContent=on?'ON':'OFF';$(id).classList.toggle('on',on);};
-    tg('cs-echo-btn',S.echoOn);tg('cs-con-btn',S.conOn);if($('cs-hmmod-btn'))tg('cs-hmmod-btn',AUD.hitMorphMod.on);$('cs-con-marks').classList.toggle('on',S.conMarks);
+    const tg=(id,on)=>{const el=$(id);if(!el)return;el.textContent=on?'ON':'OFF';el.classList.toggle('on',on);};
+    tg('cs-echo-btn',S.echoOn);tg('cs-con-btn',S.conOn);tg('cs-fecho-btn',S.fEchoOn);tg('cs-mod-btn',AUD.amtMod.on);$('cs-con-marks').classList.toggle('on',S.conMarks);
     $('cs-lines-btn').textContent=S.lines?'ON':'OFF';$('cs-lines-btn').classList.toggle('on',S.lines);
     $('cs-rot-btn').textContent=S.autoRotate?'ON':'OFF';$('cs-rot-btn').classList.toggle('on',S.autoRotate);
     $('cs-rot-val').textContent=S.rotate;
@@ -945,45 +1051,19 @@ export async function mountColoursplash(root, opts = {}) {
     rafId=null;
     if(!inView){return;}
     const dt=Math.min(0.1,(now-last)/1000); last=now;
-    const bass=readBass();
+    const rawBass=readBass();
+    {const tc=rawBass>bassF?AUD.attack:AUD.release; bassF=tc<1?rawBass:bassF+(rawBass-bassF)*(1-Math.exp(-dt*1000/tc));}
+    const bass=bassF;
     env=bass>env?bass:lerp(env,bass,1-Math.exp(-dt/0.08));
+    amtModStep(dt,now);
     if(aPlaying){audioHits(bass,now);} bassPrev=bass;
-    if(aPlaying&&AUD.hitMorphMod.on){
-      const m=AUD.hitMorphMod;
-      m._driftRateTarget+=(Math.random()-0.5)*dt*0.8;
-      m._driftRateTarget=Math.max(0.2,Math.min(3,m._driftRateTarget));
-      m._driftRate+=(m._driftRateTarget-m._driftRate)*(1-Math.exp(-dt*0.4));
-      m._driftTarget+=(Math.random()-0.5)*dt*m._driftRate*m.speed*0.5*(m.baseMax-m.baseMin+0.01);
-      m._driftTarget=Math.max(m.baseMin,Math.min(m.baseMax,m._driftTarget));
-      m._base+=(m._driftTarget-m._base)*(1-Math.exp(-dt*m._driftRate*m.speed*0.6));
-      m._base=Math.max(m.baseMin,Math.min(m.baseMax,m._base));
-      if(m._spikePhase==='idle'){
-        m._spikeTimer-=dt;
-        if(m._spikeTimer<=0){
-          m._spikePhase='attack';m._spikePeak=m.spikeMax*(0.6+Math.random()*0.4);
-          m._spikeAttackRate=m._spikePeak/(0.05+Math.random()*0.1);
-          m._spikeTimer=Math.random()*0.8;
-        }
-      } else if(m._spikePhase==='attack'){
-        m._spike=Math.min(m._spikePeak,m._spike+m._spikeAttackRate*dt);
-        if(m._spike>=m._spikePeak){m._spike=m._spikePeak;m._spikePhase='hold';}
-      } else if(m._spikePhase==='hold'){
-        m._spikeTimer-=dt;
-        if(m._spikeTimer<=0){m._spikePhase='decay';m._spikeDecayRate=1+Math.random()*3;}
-      } else if(m._spikePhase==='decay'){
-        m._spike*=Math.exp(-m._spikeDecayRate*dt);
-        if(m._spike<0.005){m._spike=0;m._spikePhase='idle';m._spikeTimer=m.spikeEvery*(0.3+Math.random()*2.2);}
-      }
-      AUD.hitMorph.amt=Math.max(0.05,Math.min(m.spikeMax,m._base+m._spike));
-      sliders['hitMorphAmt']?.();
-    }
     const mi=W('cs-meter'); if(mi) mi.style.width=(env*100).toFixed(0)+'%';
     if(fade){const t=Math.min(1,(now-fade.t0)/fade.dur); uniforms.uMix.value=t*t*(3-2*t); if(t>=1) fade=null;}
     if(S.shiftRate>0&&geo){shiftAcc+=S.shiftRate*dt; if(shiftAcc>=1){shiftFaces(Math.floor(shiftAcc));shiftAcc-=Math.floor(shiftAcc);}}
     const eScale=routeEnv('envScale',bass,dt),eMorph=routeEnv('envMorph',bass,dt),eEcho=routeEnv('envEcho',bass,dt);
     pivot.scale.setScalar(S.scale*(1+(AUD.envScale.amt>0?eScale*AUD.envScale.amt*0.5:0)));
     const nF=filled().length;
-    if(aPlaying&&AUD.envMorph.amt>0&&nF>=2) morphDirStep(eMorph*AUD.envMorph.amt*dt);
+    if(aPlaying&&AUD.morphOn&&AUD.envMorph.amt>0&&nF>=2) morphDirStep(eMorph*AUD.envMorph.amt*dt);
     if(morphActive&&nF>=2){
       const kl=AUD.morphLag<0.01?1:1-Math.exp(-dt/AUD.morphLag);
       const prev=morphPos; morphPos=lerp(morphPos,morphTarget,kl);
@@ -994,7 +1074,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(linesDirty) rebuildLines();
     if(S.autoRotate&&!drag) pivot.rotation.y+=S.rotSpeed*dt;
     controls.update();
-    if(geo){recordHistory(now);updateEchoes(now,1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0));updateCon();}
+    if(geo){recordHistory(now);const dm=1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0);updateEchoes(now,dm);updateFaceEchoes(now,dm);updateCon();}
     renderer.render(scene,camera);
     fpsAcc+=dt;fpsN++;
     if(fpsAcc>0.5){const fps=W('cs-st-fps');if(fps)fps.textContent=Math.round(fpsN/fpsAcc);fpsAcc=0;fpsN=0;}
