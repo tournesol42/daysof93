@@ -272,6 +272,12 @@
   gap: 4px;
 }
 
+.cs-zone .grp { display: flex; flex-direction: column; gap: 6px; border-left: 2px solid #aaa; padding-left: 8px; margin-top: 4px; }
+.cs-zone .grp-hdr .c-lbl { color: #222; font-weight: 600; }
+.cs-zone .grp-hdr .more-btn { margin-left: auto; font-size: 9px; padding: 2px 6px; }
+.cs-zone .grp-main, .cs-zone .grp-more { display: flex; flex-direction: column; gap: 6px; }
+.cs-zone .c-row.in-preset .c-lbl::after { content: ' ●'; color: #b8432a; font-size: 7px; vertical-align: middle; }
+
 /* ── Hint ────────────────────────────────────────────────────────────────── */
 .cs-zone .cs-hint {
   position: absolute;

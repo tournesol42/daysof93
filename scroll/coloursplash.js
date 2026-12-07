@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v29
+// scroll/coloursplash.js  v30
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -907,14 +907,14 @@ export async function mountColoursplash(root, opts = {}) {
     body.appendChild(s); return s.querySelector('.cs-body');
   }
   function row(parent,label,html){const r=document.createElement('div');r.className='c-row';r.innerHTML=`<span class="c-lbl">${label}</span><div class="c-ctrl">${html}</div>`;parent.appendChild(r);return r;}
-  const sliders={};
+  const sliders={},sliderEls={};
   function slider(parent,key,label,min,max,step,fmt,get,set,onEnd){
     const r=row(parent,label,`<input type="range" min="${min}" max="${max}" step="${step}"><span class="c-val"></span>`);
     const inp=r.querySelector('input'),val=r.querySelector('.c-val');
     const sync=()=>{const v=get();inp.value=v;val.textContent=fmt(v);};
     inp.oninput=()=>{set(parseFloat(inp.value));val.textContent=fmt(parseFloat(inp.value));};
     if(onEnd) inp.onchange=onEnd;
-    sliders[key]=sync; sync(); return r;
+    sliderEls[key]=r; sliders[key]=sync; sync(); return r;
   }
   function btns(parent,list){const d=document.createElement('div');d.className='btn-row';list.forEach(([t,fn,id])=>{const b=document.createElement('button');b.className='toggle-btn';b.textContent=t;if(id)b.id=id;b.onclick=fn;d.appendChild(b);});parent.appendChild(d);return d;}
   function selectRow(parent,label,id,opts2,get,set){const r=row(parent,label,`<select id="${id}">${opts2.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select>`);const s=r.querySelector('select');s.value=get();s.onchange=()=>set(s.value);sliders[id]=()=>{s.value=get();};return s;}
@@ -923,13 +923,57 @@ export async function mountColoursplash(root, opts = {}) {
   const ralLabel=hex=>(hex||'').toUpperCase();
   const toHex=c=>'#'+new THREE.Color(c).getHexString();
   function pickColour(el,cur,cb){window.d93OpenCC(el,toHex(cur),hex=>{cb(hex);syncUI();});}
+  function group(parent,title,toggleHtml){
+    const g=document.createElement('div');g.className='grp';parent.appendChild(g);
+    const h=row(g,title,`${toggleHtml||''}<button class="toggle-btn more-btn">more ▸</button>`);h.classList.add('grp-hdr');
+    const main=document.createElement('div');main.className='grp-main';g.appendChild(main);
+    const more=document.createElement('div');more.className='grp-more';more.style.display='none';g.appendChild(more);
+    const mb=h.querySelector('.more-btn');mb.onclick=()=>{const on=more.style.display==='none';more.style.display=on?'flex':'none';mb.textContent=on?'less ▾':'more ▸';mb.classList.toggle('on',on);};
+    return {main,more};
+  }
+  const msFmt=v=>Math.round(v*1000)+' ms';
+  function route(parent,key,label,amtMax,amtStep,amtFmt,thrUsed=true,respUsed=false){
+    const d=document.createElement('div');d.className='route';d.innerHTML=`<div class="c-sub">${label}</div>`;parent.appendChild(d);
+    if(thrUsed) slider(d,key+'Thr','<span class="mini">THR</span>',0,1,0.01,f2,()=>AUD[key].thr,v=>AUD[key].thr=v);
+    slider(d,key+'Amt','<span class="mini">AMT</span>',0,amtMax,amtStep,amtFmt,()=>AUD[key].amt,v=>{AUD[key].amt=v; if(key==='hitMorph'){AUD.amtMod.hand=v;if(AUD.amtMod.on){AUD.amtMod.baseMax=v;sliders.modBaseMax&&sliders.modBaseMax();}}});
+    if(respUsed) slider(d,key+'Resp','<span class="mini">RESP</span>',0,1,0.01,v=>v<0.15?'smooth':v>0.85?'tight':pct(v),()=>AUD[key].resp??0.5,v=>AUD[key].resp=v);
+    return d;
+  }
 
-  // FILE section
-  let sb=section('file','File');
-  btns(sb,[['Demo mesh',()=>setMesh(demoMesh(),'demo',null)]]);
-  btns(sb,[['Export presets',()=>download('coloursplash-presets.json',JSON.stringify({type:'coloursplash-presets',presets},null,1))],['Import presets',()=>W('cs-preset-input').click()]]);
+  // ── console layout ───────────────────────────────────────────────────────────
+  // PRESETS
+  let sb=section('presets','Presets');
+  const grid=document.createElement('div');grid.className='preset-grid';sb.appendChild(grid);
+  btns(sb,[['Store',()=>{storeMode=!storeMode;$('cs-store-btn').classList.toggle('on',storeMode);},'cs-store-btn'],['Clear all',()=>{if(confirm('Clear all presets?')){presets.fill(null);savePresetsLocal();renderPresets();}}]]);
+  note(sb,'Click = recall · Store + click = save · Shift+click = clear · ● = saved in presets');
+  row(sb,'Camera',`<button class="toggle-btn" id="cs-pcam-btn">OFF</button><span class="c-sub" style="margin:0">presets move the view</span>`);
+  $('cs-pcam-btn').onclick=()=>{presetCam=!presetCam;try{localStorage.setItem('do93.scroll.cs.presetCam',presetCam?'1':'0');}catch(e){}syncUI();};
+  slider(sb,'morph','Morph',0,100,0.1,v=>f0(v)+'%',
+    ()=>{const n=filled().length;return n>=2?(((morphPos%n)+n)%n)/n*100:0;},
+    v=>{const n=filled().length;if(n<2)return;morphPos=morphTarget=v/100*n;morphActive=true;applyMorph(morphPos);syncUI(true);});
+  {const G=group(sb,'Auto morph','');
+    note(G.main,'The music moves through the presets');
+    selectRow(G.main,'Style','cs-m-style',[['both','Glide + jumps'],['glide','Glide'],['jumps','Jumps']],()=>AUD.simple.style,v=>{AUD.simple.style=v;applySimple();});
+    slider(G.main,'mAmount','Amount',0,1,0.01,pct,()=>AUD.simple.amount,v=>{AUD.simple.amount=v;applySimple();});
+    slider(G.main,'mWild','Wildness',0,1,0.01,v=>v<=0?'steady':pct(v),()=>AUD.simple.wild,v=>{AUD.simple.wild=v;applySimple();});
+    selectRow(G.main,'Direction','cs-m-dir',[['fwd','Forward'],['bwd','Backward'],['ping','Ping-pong']],()=>AUD.morphDir,v=>AUD.morphDir=v);
+    var advBox=G.more;
+  }
+  route(advBox,'envMorph','Bass level → glide (presets per second)',20,0.05,v=>v<=0?'off':f2(v),true,true);
+  {const rd=route(advBox,'hitMorph','Bass hit → jump (presets per hit)',4,0.05,v=>v<=0?'off':f2(v));
+    row(rd,'<span class="mini">RANDOM JUMPS</span>',`<button class="toggle-btn" id="cs-mod-btn">ON</button>`);
+    $('cs-mod-btn').classList.toggle('on',AUD.amtMod.on);
+    $('cs-mod-btn').onclick=()=>{const m=AUD.amtMod;m.on=!m.on;if(m.on){m.hand=AUD.hitMorph.amt;MOD.next=0;}else{AUD.hitMorph.amt=m.hand;}syncUI();};
+    sliders.modBtn=()=>{$('cs-mod-btn').textContent=AUD.amtMod.on?'ON':'OFF';$('cs-mod-btn').classList.toggle('on',AUD.amtMod.on);};
+    slider(rd,'modBaseMin','<span class="mini">BASE MIN</span>',0.05,2,0.05,f2,()=>AUD.amtMod.baseMin,v=>AUD.amtMod.baseMin=v);
+    slider(rd,'modBaseMax','<span class="mini">BASE MAX</span>',0.05,4,0.05,f2,()=>AUD.amtMod.baseMax,v=>AUD.amtMod.baseMax=v);
+    slider(rd,'modSpikeMax','<span class="mini">SPIKE MAX</span>',0.5,4,0.05,f2,()=>AUD.amtMod.spikeMax,v=>AUD.amtMod.spikeMax=v);
+    slider(rd,'modEvery','<span class="mini">SPIKE EVERY</span>',2,60,1,v=>f0(v)+' s',()=>AUD.amtMod.every,v=>{AUD.amtMod.every=v;if(MOD.phase==='idle')MOD.next=0;});
+    slider(rd,'modSpeed','<span class="mini">SPEED</span>',0.1,3,0.05,f2,()=>AUD.amtMod.speed,v=>AUD.amtMod.speed=v);
+  }
+  slider(advBox,'morphLag','Morph lag',0,3,0.05,sec,()=>AUD.morphLag,v=>AUD.morphLag=v);
 
-  // COLOURS section
+  // COLOURS
   sb=section('colours','Colours');
   const swRow=document.createElement('div');swRow.className='base-row';sb.appendChild(swRow);
   for(let i=0;i<MAXC;i++){
@@ -941,127 +985,111 @@ export async function mountColoursplash(root, opts = {}) {
   btns(sb,[['Generate',generate],['Shuffle shades',shuffleShades]]);
   slider(sb,'shadeRange','Shade range',0,1,0.01,pct,()=>S.shadeRange,v=>{S.shadeRange=v;recolor(0);});
   slider(sb,'hueDrift','Hue drift',0,1,0.01,pct,()=>S.hueDrift,v=>{S.hueDrift=v;recolor(0);});
-  slider(sb,'edgeMix','Edge mix',0,0.6,0.01,pct,()=>S.edgeMix,v=>{S.edgeMix=v;recolor(0);});
-  row(sb,'Rotate colours',`<button class="toggle-btn" id="cs-rot-down">◀</button><button class="toggle-btn" id="cs-rot-up">▶</button><span class="c-val" id="cs-rot-val">0</span>`);
-  $('cs-rot-down').onclick=()=>rotateColors(-1); $('cs-rot-up').onclick=()=>rotateColors(1);
-  btns(sb,[['Shift faces',()=>shiftFaces(Math.max(1,faceTris.length*0.06))]]);
-  slider(sb,'shiftRate','Face shifts',0,30,0.5,v=>v<=0?'off':f1(v)+'/s',()=>S.shiftRate,v=>S.shiftRate=v);
-  slider(sb,'changeTime','Change time',0,4,0.05,v=>v<0.01?'cut':sec(v),()=>S.changeTime,v=>S.changeTime=v);
+  slider(sb,'shading','Shading',0,1,0.01,pct,()=>S.shading,v=>{S.shading=v;applyLook();});
+  {const G=group(sb,'Colour changes','');
+    row(G.main,'Rotate colours',`<button class="toggle-btn" id="cs-rot-down">◀</button><button class="toggle-btn" id="cs-rot-up">▶</button><span class="c-val" id="cs-rot-val">0</span>`);
+    $('cs-rot-down').onclick=()=>rotateColors(-1); $('cs-rot-up').onclick=()=>rotateColors(1);
+    slider(G.main,'shiftRate','Face shifts',0,30,0.5,v=>v<=0?'off':f1(v)+'/s',()=>S.shiftRate,v=>S.shiftRate=v);
+    slider(G.more,'changeTime','Change time',0,4,0.05,v=>v<0.01?'cut':sec(v),()=>S.changeTime,v=>S.changeTime=v);
+    slider(G.more,'edgeMix','Edge mix',0,0.6,0.01,pct,()=>S.edgeMix,v=>{S.edgeMix=v;recolor(0);});
+    btns(G.more,[['Shift faces now',()=>shiftFaces(Math.max(1,faceTris.length*0.06))]]);
+  }
+  {const G=group(sb,'Colour echoes',`<button class="toggle-btn" id="cs-fecho-btn">OFF</button>`);
+    $('cs-fecho-btn').onclick=()=>{S.fEchoOn=!S.fEchoOn;if(S.fEchoOn) for(const h of history) h.fc=null;syncUI();};
+    sliders.fechoBtn=()=>{$('cs-fecho-btn').textContent=S.fEchoOn?'ON':'OFF';$('cs-fecho-btn').classList.toggle('on',S.fEchoOn);};
+    slider(G.main,'fEchoOpacity','Opacity',0,1,0.01,pct,()=>S.fEchoOpacity,v=>S.fEchoOpacity=v);
+    slider(G.main,'fEchoDelay','Delay time',0.01,1,0.005,msFmt,()=>S.fEchoDelay,v=>S.fEchoDelay=v);
+    slider(G.more,'fEchoFeedback','Feedback',0,1,0.01,pct,()=>S.fEchoFeedback,v=>S.fEchoFeedback=v);
+    slider(G.more,'fEchoTaps','Taps',1,MAX_FTAPS,1,f0,()=>S.fEchoTaps,v=>S.fEchoTaps=v);
+    selectRow(G.more,'Faces','cs-fecho-parts',[['random','Random faces'],['all','Whole mesh'],['selected','Selected faces']],()=>S.fEchoParts,v=>{S.fEchoParts=v;rebuildFaceEchoes();});
+    slider(G.more,'fEchoAmount','Amount (random)',0.02,1,0.01,pct,()=>S.fEchoAmount,v=>S.fEchoAmount=v,()=>{if(S.fEchoParts==='random') rebuildFaceEchoes();});
+    btns(G.more,[['New faces',()=>{S.fEchoSeed=(Math.random()*1e9)|0;rebuildFaceEchoes();}]]);
+    selectRow(G.more,'Colour','cs-fecho-col',[['past','Colour of that moment'],['now','Current colour'],['line','Draft colour']],()=>S.fEchoColor,v=>S.fEchoColor=v);
+  }
 
-  // SHAPE section
+  // SHAPE
   sb=section('shape','Shape');
-  note(sb,'Shift+drag a corner = pull · Shift+click = select · Shift+drag selected = move · Shift+wheel = falloff · Esc = clear · Cmd+Z = undo');
+  note(sb,'Shift+drag corner = pull/push · Shift+click = select faces · Shift+wheel = falloff · Esc = clear · Cmd+Z = undo');
+  slider(sb,'scale','Scale',0.2,3,0.01,f2,()=>S.scale,v=>{S.scale=v;applyLook();});
   slider(sb,'falloff','Falloff',0.02,3,0.01,f2,()=>S.falloff,v=>S.falloff=v);
   btns(sb,[['Undo',undoShape],['Clear selection',clearSel],['Reset shape',resetShape]]);
+  {const G=group(sb,'Auto rotate',`<button class="toggle-btn" id="cs-rot-btn">ON</button>`);
+    $('cs-rot-btn').onclick=()=>{S.autoRotate=!S.autoRotate;syncUI();};
+    slider(G.main,'rotSpeed','Speed',-2,2,0.01,f2,()=>S.rotSpeed,v=>S.rotSpeed=v);
+  }
 
-  // DRAFT LINES section
-  sb=section('draft','Draft lines');
-  row(sb,'Line colour',`<div class="c-swatch" id="cs-draft-sw"></div><span class="c-val ral-lbl" id="cs-draft-sw-lbl"></span>`);
+  // LINES
+  sb=section('lines','Lines');
+  {const G=group(sb,'Mesh lines',`<button class="toggle-btn" id="cs-lines-btn">ON</button>`);
+    $('cs-lines-btn').onclick=()=>{S.lines=!S.lines;applyLook();syncUI();};
+    slider(G.main,'lineOpacity','Opacity',0,1,0.01,pct,()=>S.lineOpacity,v=>{S.lineOpacity=v;applyLook();});
+    row(G.main,'Colour',`<div class="c-swatch" id="cs-line-sw"></div><span class="c-val ral-lbl" id="cs-line-sw-lbl"></span>`);
+    $('cs-line-sw').onclick=e=>{e.stopPropagation();pickColour($('cs-line-sw'),S.lineColor,hex=>{S.lineColor=hex;applyLook();});};
+  }
+  row(sb,'Draft colour',`<div class="c-swatch" id="cs-draft-sw"></div><span class="c-val ral-lbl" id="cs-draft-sw-lbl"></span>`);
   $('cs-draft-sw').onclick=e=>{e.stopPropagation();pickColour($('cs-draft-sw'),S.draftColor,hex=>{S.draftColor=hex;});};
-  note(sb,'Delay echoes — line copies of the mesh at earlier moments');
-  row(sb,'Echoes',`<button class="toggle-btn" id="cs-echo-btn">ON</button>`); $('cs-echo-btn').onclick=()=>{S.echoOn=!S.echoOn;syncUI();};
-  selectRow(sb,'Parts','cs-echo-parts',[['all','Whole mesh'],['selected','Selected faces']],()=>S.echoParts,v=>{S.echoParts=v;rebuildEchoEdges();});
-  slider(sb,'echoTaps','Taps',1,MAX_TAPS,1,f0,()=>S.echoTaps,v=>S.echoTaps=v);
-  slider(sb,'echoDelay','Delay time',0.01,1,0.005,v=>Math.round(v*1000)+' ms',()=>S.echoDelay,v=>S.echoDelay=v);
-  slider(sb,'echoFeedback','Feedback',0,1,0.01,pct,()=>S.echoFeedback,v=>S.echoFeedback=v);
-  slider(sb,'echoOpacity','Opacity',0,1,0.01,pct,()=>S.echoOpacity,v=>S.echoOpacity=v);
-  note(sb,'Colour echoes — solid face copies at earlier moments, in their colours of that moment');
-  row(sb,'Colour echoes',`<button class="toggle-btn" id="cs-fecho-btn">OFF</button>`); $('cs-fecho-btn').onclick=()=>{S.fEchoOn=!S.fEchoOn; if(S.fEchoOn) for(const h of history) h.fc=null; syncUI();};
-  sliders.fechoBtn=()=>{$('cs-fecho-btn').textContent=S.fEchoOn?'ON':'OFF';$('cs-fecho-btn').classList.toggle('on',S.fEchoOn);};
-  selectRow(sb,'Faces','cs-fecho-parts',[['random','Random faces'],['all','Whole mesh'],['selected','Selected faces']],()=>S.fEchoParts,v=>{S.fEchoParts=v;rebuildFaceEchoes();});
-  slider(sb,'fEchoAmount','Amount (random)',0.02,1,0.01,pct,()=>S.fEchoAmount,v=>S.fEchoAmount=v,()=>{if(S.fEchoParts==='random') rebuildFaceEchoes();});
-  btns(sb,[['New faces',()=>{S.fEchoSeed=(Math.random()*1e9)|0;rebuildFaceEchoes();}]]);
-  selectRow(sb,'Colour','cs-fecho-col',[['past','Colour of that moment'],['now','Current colour'],['line','Line colour']],()=>S.fEchoColor,v=>S.fEchoColor=v);
-  slider(sb,'fEchoTaps','Taps',1,MAX_FTAPS,1,f0,()=>S.fEchoTaps,v=>S.fEchoTaps=v);
-  slider(sb,'fEchoDelay','Delay time',0.01,1,0.005,v=>Math.round(v*1000)+' ms',()=>S.fEchoDelay,v=>S.fEchoDelay=v);
-  slider(sb,'fEchoFeedback','Feedback',0,1,0.01,pct,()=>S.fEchoFeedback,v=>S.fEchoFeedback=v);
-  slider(sb,'fEchoOpacity','Opacity',0,1,0.01,pct,()=>S.fEchoOpacity,v=>S.fEchoOpacity=v);
-  note(sb,'Construction lines — guides, fans, dimensions and datum lines that follow the mesh');
-  row(sb,'Lines',`<button class="toggle-btn" id="cs-con-btn">ON</button><button class="toggle-btn" id="cs-con-marks">MARKS</button>`);
-  $('cs-con-btn').onclick=()=>{S.conOn=!S.conOn;syncUI();}; $('cs-con-marks').onclick=()=>{S.conMarks=!S.conMarks;syncUI();};
-  btns(sb,[['New lines',()=>{S.conSeed=(Math.random()*1e9)|0;pickConEdges();}]]);
-  slider(sb,'conCount','Count',1,CON_MAX,1,f0,()=>S.conCount,v=>S.conCount=v);
-  slider(sb,'conLength','Length',0.2,8,0.05,f2,()=>S.conLength,v=>S.conLength=v);
-  slider(sb,'conOpacity','Opacity',0,1,0.01,pct,()=>S.conOpacity,v=>S.conOpacity=v);
-  note(sb,'Space lines — still drafting lines in the room around the mesh, so camera moves become visible');
-  row(sb,'Space lines',`<button class="toggle-btn" id="sp-btn">OFF</button>`); $('sp-btn').onclick=()=>{S.spOn=!S.spOn;syncUI();};
-  sliders.spBtn=()=>{$('sp-btn').textContent=S.spOn?'ON':'OFF';$('sp-btn').classList.toggle('on',S.spOn);};
-  slider(sb,'spCount','Elements',1,16,1,f0,()=>S.spCount,v=>S.spCount=v);
-  slider(sb,'spSize','Room size',1.2,5,0.05,f2,()=>S.spSize,v=>S.spSize=v);
-  slider(sb,'spOpacity','Opacity',0,1,0.01,pct,()=>S.spOpacity,v=>S.spOpacity=v);
-  btns(sb,[['New layout',()=>{S.spSeed=(Math.random()*1e9)|0;}]]);
+  {const G=group(sb,'Line echoes',`<button class="toggle-btn" id="cs-echo-btn">ON</button>`);
+    $('cs-echo-btn').onclick=()=>{S.echoOn=!S.echoOn;syncUI();};
+    slider(G.main,'echoOpacity','Opacity',0,1,0.01,pct,()=>S.echoOpacity,v=>S.echoOpacity=v);
+    slider(G.main,'echoDelay','Delay time',0.01,1,0.005,msFmt,()=>S.echoDelay,v=>S.echoDelay=v);
+    slider(G.more,'echoFeedback','Feedback',0,1,0.01,pct,()=>S.echoFeedback,v=>S.echoFeedback=v);
+    slider(G.more,'echoTaps','Taps',1,MAX_TAPS,1,f0,()=>S.echoTaps,v=>S.echoTaps=v);
+    selectRow(G.more,'Parts','cs-echo-parts',[['all','Whole mesh'],['selected','Selected faces']],()=>S.echoParts,v=>{S.echoParts=v;rebuildEchoEdges();});
+  }
+  {const G=group(sb,'Construction',`<button class="toggle-btn" id="cs-con-btn">ON</button>`);
+    $('cs-con-btn').onclick=()=>{S.conOn=!S.conOn;syncUI();};
+    slider(G.main,'conOpacity','Opacity',0,1,0.01,pct,()=>S.conOpacity,v=>S.conOpacity=v);
+    slider(G.main,'conLength','Length',0.2,8,0.05,f2,()=>S.conLength,v=>S.conLength=v);
+    slider(G.more,'conCount','Count',1,CON_MAX,1,f0,()=>S.conCount,v=>S.conCount=v);
+    row(G.more,'Marks',`<button class="toggle-btn" id="cs-con-marks">MARKS</button>`);$('cs-con-marks').onclick=()=>{S.conMarks=!S.conMarks;syncUI();};
+    btns(G.more,[['New lines',()=>{S.conSeed=(Math.random()*1e9)|0;pickConEdges();}]]);
+  }
 
-  // LOOK section
-  sb=section('look','Look');
+  // SPACE
+  sb=section('space','Space');
   row(sb,'Background',`<div class="c-swatch" id="cs-bg-sw"></div><span class="c-val ral-lbl" id="cs-bg-sw-lbl"></span>`);
   $('cs-bg-sw').onclick=e=>{e.stopPropagation();pickColour($('cs-bg-sw'),S.bg,hex=>{S.bg=hex;applyLook();});};
-  slider(sb,'shading','Shading',0,1,0.01,pct,()=>S.shading,v=>{S.shading=v;applyLook();});
-  row(sb,'CAD lines',`<button class="toggle-btn" id="cs-lines-btn">ON</button>`); $('cs-lines-btn').onclick=()=>{S.lines=!S.lines;applyLook();syncUI();};
-  row(sb,'Line colour',`<div class="c-swatch" id="cs-line-sw"></div><span class="c-val ral-lbl" id="cs-line-sw-lbl"></span>`);
-  $('cs-line-sw').onclick=e=>{e.stopPropagation();pickColour($('cs-line-sw'),S.lineColor,hex=>{S.lineColor=hex;applyLook();});};
-  slider(sb,'lineOpacity','Line opacity',0,1,0.01,pct,()=>S.lineOpacity,v=>{S.lineOpacity=v;applyLook();});
-
-  // SCENE section
-  sb=section('scene','Scene');
-  row(sb,'Auto rotate',`<button class="toggle-btn" id="cs-rot-btn">ON</button>`); $('cs-rot-btn').onclick=()=>{S.autoRotate=!S.autoRotate;syncUI();};
-  slider(sb,'rotSpeed','Rotate speed',-2,2,0.01,f2,()=>S.rotSpeed,v=>S.rotSpeed=v);
-  slider(sb,'scale','Scale',0.2,3,0.01,f2,()=>S.scale,v=>{S.scale=v;applyLook();});
+  {const G=group(sb,'Space lines',`<button class="toggle-btn" id="sp-btn">OFF</button>`);
+    $('sp-btn').onclick=()=>{S.spOn=!S.spOn;syncUI();};
+    sliders.spBtn=()=>{$('sp-btn').textContent=S.spOn?'ON':'OFF';$('sp-btn').classList.toggle('on',S.spOn);};
+    slider(G.main,'spOpacity','Opacity',0,1,0.01,pct,()=>S.spOpacity,v=>S.spOpacity=v);
+    slider(G.more,'spCount','Elements',1,16,1,f0,()=>S.spCount,v=>S.spCount=v);
+    slider(G.more,'spSize','Room size',1.2,5,0.05,f2,()=>S.spSize,v=>S.spSize=v);
+    btns(G.more,[['New layout',()=>{S.spSeed=(Math.random()*1e9)|0;}]]);
+  }
   btns(sb,[['Reset view',()=>{camera.position.set(0,0,3.4);controls.target.set(0,0,0);pivot.rotation.set(0,0,0);}]]);
 
-  // AUDIO section
+  // AUDIO
   sb=section('audio','Audio');
   row(sb,'Transport',`<button class="toggle-btn" id="cs-audio-play">PLAY</button><button class="toggle-btn on" id="cs-audio-loop">LOOP</button><div class="meter"><i id="cs-meter"></i></div>`);
   $('cs-audio-play').onclick=()=>aPlaying?stopAudio():startAudio();
   $('cs-audio-loop').onclick=()=>{aLoop=!aLoop;if(asrc)asrc.loop=aLoop;$('cs-audio-loop').classList.toggle('on',aLoop);};
-  note(sb,'Overall envelope on the bass signal — shapes every route (0 ms = instant)');
-  slider(sb,'audAttack','Attack (all)',0,500,1,v=>f0(v)+' ms',()=>AUD.attack,v=>AUD.attack=v);
-  slider(sb,'audRelease','Release (all)',0,2000,5,v=>f0(v)+' ms',()=>AUD.release,v=>AUD.release=v);
-  function route(parent,key,label,amtMax,amtStep,amtFmt,thrUsed=true,respUsed=false){
-    const d=document.createElement('div');d.className='route';d.innerHTML=`<div class="c-sub">${label}</div>`;parent.appendChild(d);
-    if(thrUsed) slider(d,key+'Thr','<span class="mini">THR</span>',0,1,0.01,f2,()=>AUD[key].thr,v=>AUD[key].thr=v);
-    slider(d,key+'Amt','<span class="mini">AMT</span>',0,amtMax,amtStep,amtFmt,()=>AUD[key].amt,v=>{AUD[key].amt=v; if(key==='hitMorph'){AUD.amtMod.hand=v;if(AUD.amtMod.on){AUD.amtMod.baseMax=v;sliders.modBaseMax&&sliders.modBaseMax();}}});
-    if(respUsed) slider(d,key+'Resp','<span class="mini">RESP</span>',0,1,0.01,v=>v<0.15?'smooth':v>0.85?'tight':pct(v),()=>AUD[key].resp??0.5,v=>AUD[key].resp=v);
-    return d;
+  {const G=group(sb,'Bass reactions','');
+    route(G.main,'hitRotate','Bass hit → rotate colours (steps)',4,1,v=>v<0.5?'off':f0(v));
+    route(G.main,'hitShades','Bass hit → shuffle shades (chance)',1,0.01,v=>v<=0?'off':pct(v));
+    route(G.main,'hitShift','Bass hit → face shifts (faces)',40,1,v=>v<0.5?'off':f0(v));
+    route(G.main,'envScale','Bass level → scale',1,0.01,v=>v<=0?'off':f2(v),true,true);
+    route(G.main,'envEcho','Bass level → echo delay (stretch)',4,0.01,v=>v<=0?'off':f2(v),true,true);
+    slider(G.more,'audAttack','Attack (all)',0,500,1,v=>f0(v)+' ms',()=>AUD.attack,v=>AUD.attack=v);
+    slider(G.more,'audRelease','Release (all)',0,2000,5,v=>f0(v)+' ms',()=>AUD.release,v=>AUD.release=v);
+    slider(G.more,'minGap','Min gap (hits)',10,1000,5,v=>f0(v)+' ms',()=>AUD.minGap,v=>AUD.minGap=v);
   }
-  route(sb,'hitRotate','Bass hit → rotate colours (steps)',4,1,v=>v<0.5?'off':f0(v));
-  route(sb,'hitShades','Bass hit → shuffle shades (chance)',1,0.01,v=>v<=0?'off':pct(v));
-  route(sb,'hitShift', 'Bass hit → face shifts (faces)',40,1,v=>v<0.5?'off':f0(v));
-  route(sb,'envScale', 'Bass level → scale',1,0.01,v=>v<=0?'off':f2(v),true,true);
-  route(sb,'envEcho',  'Bass level → echo delay (stretch)',4,0.01,v=>v<=0?'off':f2(v),true,true);
-  slider(sb,'minGap','Min gap (hits)',10,1000,5,v=>f0(v)+' ms',()=>AUD.minGap,v=>AUD.minGap=v);
 
-  // PRESETS section
-  sb=section('presets','Presets');
-  const grid=document.createElement('div');grid.className='preset-grid';sb.appendChild(grid);
-  btns(sb,[['Store',()=>{storeMode=!storeMode;$('cs-store-btn').classList.toggle('on',storeMode);},'cs-store-btn'],['Clear all',()=>{if(confirm('Clear all presets?')){presets.fill(null);savePresetsLocal();renderPresets();}}]]);
-  note(sb,'Click = recall · Store + click = save · Shift+click = clear');
-  row(sb,'Camera',`<button class="toggle-btn" id="cs-pcam-btn">OFF</button><span class="c-sub" style="margin:0">presets move the view</span>`);
-  $('cs-pcam-btn').onclick=()=>{presetCam=!presetCam;try{localStorage.setItem('do93.scroll.cs.presetCam',presetCam?'1':'0');}catch(e){}syncUI();};
-  slider(sb,'morph','Morph',0,100,0.1,v=>f0(v)+'%',
-    ()=>{const n=filled().length;return n>=2?(((morphPos%n)+n)%n)/n*100:0;},
-    v=>{const n=filled().length;if(n<2)return;morphPos=morphTarget=v/100*n;morphActive=true;applyMorph(morphPos);syncUI(true);});
-  // Auto morph controls — amorph-btn hidden per website rule (AUD.morphOn always true)
-  note(sb,'Auto morph — the music moves through the presets.');
-  selectRow(sb,'Style','cs-m-style',[['both','Glide + jumps'],['glide','Glide'],['jumps','Jumps']],()=>AUD.simple.style,v=>{AUD.simple.style=v;applySimple();});
-  slider(sb,'mAmount','Amount',0,1,0.01,pct,()=>AUD.simple.amount,v=>{AUD.simple.amount=v;applySimple();});
-  slider(sb,'mWild','Wildness',0,1,0.01,v=>v<=0?'steady':pct(v),()=>AUD.simple.wild,v=>{AUD.simple.wild=v;applySimple();});
-  selectRow(sb,'Direction','cs-m-dir',[['fwd','Forward'],['bwd','Backward'],['ping','Ping-pong']],()=>AUD.morphDir,v=>AUD.morphDir=v);
-  row(sb,'Details',`<button class="toggle-btn" id="cs-madv-btn">SHOW</button>`);
-  const advBox=document.createElement('div');advBox.style.display='none';advBox.style.flexDirection='column';advBox.style.gap='6px';sb.appendChild(advBox);
-  $('cs-madv-btn').onclick=()=>{const on=advBox.style.display==='none';advBox.style.display=on?'flex':'none';$('cs-madv-btn').textContent=on?'HIDE':'SHOW';$('cs-madv-btn').classList.toggle('on',on);};
-  route(advBox,'envMorph','Bass level → glide (presets per second)',20,0.05,v=>v<=0?'off':f2(v),true,true);
-  {const rd=route(advBox,'hitMorph','Bass hit → jump (presets per hit)',4,0.05,v=>v<=0?'off':f2(v));
-   row(rd,'<span class="mini">RANDOM JUMPS</span>',`<button class="toggle-btn" id="cs-mod-btn">ON</button>`);
-   $('cs-mod-btn').classList.toggle('on',AUD.amtMod.on);
-   $('cs-mod-btn').onclick=()=>{const m=AUD.amtMod;m.on=!m.on;if(m.on){m.hand=AUD.hitMorph.amt;MOD.next=0;}else{AUD.hitMorph.amt=m.hand;}syncUI();};
-   sliders.modBtn=()=>{$('cs-mod-btn').textContent=AUD.amtMod.on?'ON':'OFF';$('cs-mod-btn').classList.toggle('on',AUD.amtMod.on);};
-   slider(rd,'modBaseMin','<span class="mini">BASE MIN</span>',0.05,2,0.05,f2,()=>AUD.amtMod.baseMin,v=>AUD.amtMod.baseMin=v);
-   slider(rd,'modBaseMax','<span class="mini">BASE MAX</span>',0.05,4,0.05,f2,()=>AUD.amtMod.baseMax,v=>AUD.amtMod.baseMax=v);
-   slider(rd,'modSpikeMax','<span class="mini">SPIKE MAX</span>',0.5,4,0.05,f2,()=>AUD.amtMod.spikeMax,v=>AUD.amtMod.spikeMax=v);
-   slider(rd,'modEvery','<span class="mini">SPIKE EVERY</span>',2,60,1,v=>f0(v)+' s',()=>AUD.amtMod.every,v=>{AUD.amtMod.every=v;if(MOD.phase==='idle')MOD.next=0;});
-   slider(rd,'modSpeed','<span class="mini">SPEED</span>',0.1,3,0.05,f2,()=>AUD.amtMod.speed,v=>AUD.amtMod.speed=v);
+  // FILE
+  sb=section('file','File');
+  btns(sb,[['Load file',()=>W('cs-preset-input').click()]]);
+  note(sb,'Look = only the current settings on screen (no presets, no audio)');
+  btns(sb,[['Save look',()=>download('coloursplash-look.json',JSON.stringify({type:'coloursplash-look',savedAt:new Date().toISOString(),look:capture()},null,1))],['Load look',()=>W('cs-preset-input').click()]]);
+  btns(sb,[['Export presets',()=>download('coloursplash-presets.json',JSON.stringify({type:'coloursplash-presets',presets},null,1))],['Import presets',()=>W('cs-preset-input').click()]]);
+
+  // ● in-preset markers
+  {const mark=el=>{const r=el&&el.closest('.c-row');if(r) r.classList.add('in-preset');};
+    for(const k of Object.keys(DEFAULTS)) if(!GLOBAL_KEYS.has(k)&&sliderEls[k]) mark(sliderEls[k]);
+    ['cs-fecho-btn','cs-echo-btn','cs-con-btn','cs-con-marks','cs-lines-btn','cs-rot-btn','cs-line-sw','cs-draft-sw','cs-bg-sw','cs-echo-parts','cs-fecho-parts','cs-fecho-col','cs-rot-up'].forEach(id=>mark($(id)));
+    swRow.classList.add('in-preset-row');
   }
-  slider(advBox,'morphLag','Morph lag',0,3,0.05,sec,()=>AUD.morphLag,v=>AUD.morphLag=v);
+  wrap.querySelectorAll('.grp').forEach(g=>{if(!g.querySelector('.grp-more').children.length) g.querySelector('.more-btn').style.display='none';});
+
   function renderPresets(){
     grid.innerHTML='';
     presets.forEach((p,i)=>{
@@ -1112,6 +1140,7 @@ export async function mountColoursplash(root, opts = {}) {
     f.text().then(txt=>{
       try{const st=JSON.parse(txt);
         if(st.type==='coloursplash-session') applySession(st);
+        else if(st.type==='coloursplash-look'){recall(st.look);renderPresets();syncUI();flash('Look loaded');}
         else if(st.presets){presets=st.presets.concat(new Array(NSLOTS).fill(null)).slice(0,NSLOTS);savePresetsLocal();renderPresets();}
       }catch(err){console.error(err);}
       e.target.value='';
