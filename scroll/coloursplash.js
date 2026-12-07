@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v30
+// scroll/coloursplash.js  v31
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -120,9 +120,26 @@ export async function mountColoursplash(root, opts = {}) {
   scene.add(pivot);
 
   // ── Preview mode (before first tap) ─────────────────────────────────────────
-  const PREVIEW_BG = '#E3342A';
-  let _prevMode = true, _prevFade = 0, _prevAxisT = 0;
-  const _prevQ = new THREE.Quaternion(), _prevV = new THREE.Vector3();
+  const GLITCH={minI:3,maxI:10,snapsMin:2,snapsMax:4,durMin:80,durMax:250,angMin:10,angMax:40};
+  let _prevMode=true,_prevFade=0,_prevAxisT=0,_prevBg='#A5A5A5';
+  const _prevQ=new THREE.Quaternion(),_prevV=new THREE.Vector3();
+  const _prevCamP=new THREE.Vector3(),_prevCamT=new THREE.Vector3();
+  let _prevLook=null,_sessBg='';
+  const _sessCamP=new THREE.Vector3(),_sessCamT=new THREE.Vector3();
+  let _glitchT=0,_glitchNext=GLITCH.minI+Math.random()*(GLITCH.maxI-GLITCH.minI);
+  let _glitchActive=false,_glitchElapsed=0,_glitchN=0,_glitchInterval=0,_glitchFired=0;
+  const _gQ=new THREE.Quaternion(),_gAx=new THREE.Vector3();
+
+  function applyPreviewLook(look){
+    _prevBg=look.bg||'#A5A5A5';
+    recall(look);
+    for(const k of ['spOn','spCount','spSize','spSeed','spOpacity'])
+      if(look[k]!==undefined) S[k]=look[k];
+    setCamPreset(look);
+    _prevCamP.copy(camera.position);
+    _prevCamT.copy(controls.target);
+    root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:_prevBg}));
+  }
 
   function updateCameraForAspect() {
     const aspect = camera.aspect;
@@ -1184,7 +1201,8 @@ export async function mountColoursplash(root, opts = {}) {
     if(!_prevMode&&_prevFade<1){
       _prevFade=Math.min(1,_prevFade+dt);
       const ft=_prevFade*_prevFade*(3-2*_prevFade);
-      root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:lerpHex(PREVIEW_BG,S.bg,ft)}));
+      root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:lerpHex(_prevBg,_sessBg||S.bg,ft)}));
+      if(_sessCamP.lengthSq()>0){camera.position.lerpVectors(_prevCamP,_sessCamP,ft);controls.target.lerpVectors(_prevCamT,_sessCamT,ft);}
     }
     const rawBass=readBass();
     {const tc=rawBass>bassF?AUD.attack:AUD.release; bassF=tc<1?rawBass:bassF+(rawBass-bassF)*(1-Math.exp(-dt*1000/tc));}
@@ -1194,7 +1212,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(aPlaying){audioHits(bass,now);} bassPrev=bass;
     const mi=W('cs-meter'); if(mi) mi.style.width=(env*100).toFixed(0)+'%';
     if(fade){const t=Math.min(1,(now-fade.t0)/fade.dur); uniforms.uMix.value=t*t*(3-2*t); if(t>=1) fade=null;}
-    if(S.shiftRate>0&&geo&&_prevFade>=1){shiftAcc+=S.shiftRate*dt; if(shiftAcc>=1){shiftFaces(Math.floor(shiftAcc));shiftAcc-=Math.floor(shiftAcc);}}
+    if(S.shiftRate>0&&geo){shiftAcc+=S.shiftRate*dt; if(shiftAcc>=1){shiftFaces(Math.floor(shiftAcc));shiftAcc-=Math.floor(shiftAcc);}}
     const eScale=routeEnv('envScale',bass,dt),eMorph=routeEnv('envMorph',bass,dt),eEcho=routeEnv('envEcho',bass,dt);
     pivot.scale.setScalar(S.scale*(1+(AUD.envScale.amt>0?eScale*AUD.envScale.amt*0.5:0)));
     const nF=filled().length;
@@ -1215,12 +1233,32 @@ export async function mountColoursplash(root, opts = {}) {
       _prevV.set(pax/plen,pay/plen,paz/plen);
       _prevQ.setFromAxisAngle(_prevV,(_prevMode?1:1-_prevFade)*0.15*dt);
       pivot.quaternion.premultiply(_prevQ);
+      if(_prevMode){
+        if(_glitchActive){
+          _glitchElapsed+=dt;
+          while(_glitchFired<_glitchN&&_glitchElapsed>=_glitchFired*_glitchInterval){
+            const ang=(GLITCH.angMin+Math.random()*(GLITCH.angMax-GLITCH.angMin))*Math.PI/180*(Math.random()<0.5?1:-1);
+            _gAx.set(Math.random()*2-1,Math.random()*2-1,Math.random()*2-1).normalize();
+            _gQ.setFromAxisAngle(_gAx,ang);pivot.quaternion.premultiply(_gQ);_glitchFired++;
+          }
+          if(_glitchFired>=_glitchN)_glitchActive=false;
+        }else{
+          _glitchT+=dt;
+          if(_glitchT>=_glitchNext){
+            _glitchT=0;_glitchNext=GLITCH.minI+Math.random()*(GLITCH.maxI-GLITCH.minI);
+            _glitchN=GLITCH.snapsMin+Math.floor(Math.random()*(GLITCH.snapsMax-GLITCH.snapsMin+1));
+            const dur=(GLITCH.durMin+Math.random()*(GLITCH.durMax-GLITCH.durMin))/1000;
+            _glitchInterval=_glitchN>1?dur/(_glitchN-1):dur;
+            _glitchElapsed=0;_glitchFired=0;_glitchActive=true;
+          }
+        }
+      }
     } else if(S.autoRotate&&!drag){
       pivot.rotation.y+=S.rotSpeed*dt;
     }
     if(camDriven) camDriven=false; else controls.update();
-    if(geo&&_prevFade>=1){recordHistory(now);const dm=1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0);updateEchoes(now,dm);updateFaceEchoes(now,dm);updateCon();}
-    if(_prevFade>=1) updateSpace();
+    if(geo){recordHistory(now);const dm=1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0);updateEchoes(now,dm);updateFaceEchoes(now,dm);updateCon();}
+    updateSpace();
     renderer.render(scene,camera);
     fpsAcc+=dt;fpsN++;
     if(fpsAcc>0.5){const fps=W('cs-st-fps');if(fps)fps.textContent=Math.round(fpsN/fpsAcc);fpsAcc=0;fpsN=0;}
@@ -1252,13 +1290,25 @@ export async function mountColoursplash(root, opts = {}) {
   const meshUrl    = opts.meshUrl    || opts.CS_MESH_URL || '';
   const audioUrl   = opts.audioUrl   || opts.CS_AUDIO_URL || '';
 
+  const previewLookUrl=opts.previewLookUrl||opts.CS_PREVIEW_LOOK||'';
+  if(previewLookUrl){
+    fetch(previewLookUrl).then(r=>r.json()).then(d=>{
+      _prevLook=d.look||d;
+      if(_prevMode&&geo) applyPreviewLook(_prevLook);
+    }).catch(e=>console.warn('CS preview look load failed:',e));
+  }
   if(sessionUrl){
     fetch(sessionUrl).then(r=>r.json()).then(st=>{
       applySession(st);
+      _sessBg=S.bg;
+      _sessCamP.copy(camera.position); _sessCamT.copy(controls.target);
+      if(_prevLook&&_prevMode) applyPreviewLook(_prevLook);
     }).catch(e=>console.warn('CS session load failed:',e));
   }
   if(meshUrl){
-    loadMeshUrl(meshUrl).catch(e=>console.warn('CS mesh load failed:',e));
+    loadMeshUrl(meshUrl).then(()=>{
+      if(_prevLook&&_prevMode) applyPreviewLook(_prevLook);
+    }).catch(e=>console.warn('CS mesh load failed:',e));
   }
   if(audioUrl){
     // Prefetch audio bytes; decode on first tap to avoid blocking

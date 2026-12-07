@@ -4,18 +4,18 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: grid-canvas-v40 -->
+<!-- build: grid-canvas-v41 -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="/scroll/ply-player.css?v=40">
-<link rel="stylesheet" href="/scroll/coloursplash.css?v=40">
+<link rel="stylesheet" href="/scroll/ply-player.css?v=41">
+<link rel="stylesheet" href="/scroll/coloursplash.css?v=41">
 <!-- Preload preview renderer's Three.js (plain WebGL, no WebGPU, works on all iPhones) -->
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js" crossorigin>
-<script src="/scroll/colorpicker.js?v=40" defer></script>
+<script src="/scroll/colorpicker.js?v=41" defer></script>
 <style>
 :root {
   --line:   rgba(255,255,255,0.18);
@@ -126,7 +126,7 @@ html, body { margin: 0; padding: 0; background: #c5172e; /* matches zone-1 bgCol
 })();
 </script>
 <script type="module">
-import { initPreviewLayer } from '/scroll/preview-layer.js?v=40';
+import { initPreviewLayer } from '/scroll/preview-layer.js?v=41';
 const q = new URLSearchParams(location.search);
 const S = window.DO93_SCROLL;
 
@@ -139,11 +139,12 @@ const S = window.DO93_SCROLL;
     if (mounted || !entries.some(e => e.isIntersecting)) return;
     mounted = true;
     io.disconnect();
-    import('/scroll/coloursplash.js?v=40').then(m => {
+    import('/scroll/coloursplash.js?v=41').then(m => {
       m.mountColoursplash(el, {
-        sessionUrl: S.CS_SESSION,
-        meshUrl:    S.CS_MESH_URL,
-        audioUrl:   S.CS_AUDIO_URL,
+        sessionUrl:     S.CS_SESSION,
+        meshUrl:        S.CS_MESH_URL,
+        audioUrl:       S.CS_AUDIO_URL,
+        previewLookUrl: '/scroll/zone2-preview-look.json',
       });
     }).catch(e => console.error('[scroll] coloursplash load failed:', e));
   }, { threshold: 0.01 });
@@ -187,7 +188,7 @@ initPreviewLayer([
     consoleEvent:  'cs-toggle-console',
     engineLoader:  (el, audioCtx) => el.dispatchEvent(new CustomEvent('cs-start-audio', { detail: audioCtx })),
     baseLayer: {
-      bgColor:       '#E3342A',
+      bgColor:       '#A5A5A5',
       gridScale:     1.10,
       gridLineWidth: 0.5,
       gridOpacity:   0,
