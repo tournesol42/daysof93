@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v26
+// scroll/coloursplash.js  v27
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -92,6 +92,7 @@ export async function mountColoursplash(root, opts = {}) {
     fEchoOn:false, fEchoTaps:4, fEchoDelay:0.15, fEchoFeedback:0.6, fEchoOpacity:0.5,
     fEchoParts:'random', fEchoAmount:0.3, fEchoSeed:5, fEchoColor:'past',
     conOn:true, conCount:8, conLength:3, conSeed:21, conOpacity:0.45, conMarks:true,
+    spOn:false, spCount:7, spSize:1.8, spSeed:93, spOpacity:0.3,
   };
   const S = JSON.parse(JSON.stringify(DEFAULTS));
 
@@ -450,7 +451,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(shapeVersion!==lastSnapVersion){lastSnap=offs?offs.slice():null; lastSnapVersion=shapeVersion;}
     pivot.updateMatrixWorld(true); camera.updateMatrixWorld(true);
     _hm.multiplyMatrices(camera.matrixWorldInverse,pivot.matrixWorld);
-    history.push({t:now,m:Float32Array.from(_hm.elements),offs:lastSnap,fc:S.fEchoOn&&fEchoFaces.length?snapFaceCols():null});
+    history.push({t:now,m:Float32Array.from(_hm.elements),offs:lastSnap,fc:fEchoFaces.length?snapFaceCols():null});
     while(history.length>2&&now-history[0].t>8000) history.shift();
   }
   function sampleHistory(t){
@@ -769,6 +770,52 @@ export async function mountColoursplash(root, opts = {}) {
   }
   function setCamPreset(P){camOf(P,_cA); controls.target.copy(_cA.t); camera.position.copy(_cA.p); camera.quaternion.copy(_cA.q); camDriven=true;}
 
+  // space lines — CAD drafting marks in world space (not attached to the mesh), so a moving camera reads as movement
+  const spMat = new THREE.LineBasicMaterial({ transparent: true, depthWrite: false });
+  let spObj = null, spKey = '';
+  function rebuildSpace() {
+    const key = S.spCount + '|' + S.spSize + '|' + S.spSeed; if (spObj && key === spKey) return; spKey = key;
+    if (spObj) { scene.remove(spObj); spObj.geometry.dispose(); spObj = null; }
+    const R = S.spSize, rnd = rng(S.spSeed), v = [], fl = -R * 0.55;
+    const seg = (a, b) => v.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+    const pick = a => a[Math.floor(rnd() * a.length)], rr = (a, b) => a + (b - a) * rnd();
+    const types = ['axis', 'axis', 'arc', 'plumb', 'dash', 'corners', 'frame', 'dash'];
+    for (let n = 0; n < S.spCount; n++) {
+      const t = n === 0 ? 'corners' : pick(types);
+      if (t === 'axis') {
+        const ax = Math.floor(rnd() * 3), o = [rr(-R, R), rr(fl, R * 0.6), rr(-R, R)]; if (ax !== 1) o[1] = rnd() < 0.5 ? fl : o[1];
+        const L = rr(1.6, 2.8) * R, a = o.slice(), b = o.slice(); a[ax] = -L / 2; b[ax] = L / 2; seg(a, b);
+        const step = R / 6, tk = 0.035 * R, pa = ax === 1 ? 0 : 1;
+        for (let x = -L / 2 + step; x < L / 2; x += step) { const p = o.slice(); p[ax] = x; const q = p.slice(); q[pa] += (Math.round(x / step) % 4 === 0 ? 2.2 : 1) * tk; seg(p, q); }
+      } else if (t === 'arc') {
+        const r = rr(0.7, 1.5) * R, a0 = rr(0, 6.283), span = rr(1, 3.4), N = 64, cx = rr(-0.3, 0.3) * R, cz = rr(-0.3, 0.3) * R;
+        for (let i = 0; i < N; i++) { const a = a0 + span * i / N, b = a0 + span * (i + 1) / N; seg([cx + Math.cos(a) * r, fl, cz + Math.sin(a) * r], [cx + Math.cos(b) * r, fl, cz + Math.sin(b) * r]); }
+        seg([cx - 0.05 * R, fl, cz], [cx + 0.05 * R, fl, cz]); seg([cx, fl, cz - 0.05 * R], [cx, fl, cz + 0.05 * R]);
+      } else if (t === 'plumb') {
+        const x = rr(-R, R), z = rr(-R, R), h = rr(0.6, 1.6) * R, c = 0.06 * R;
+        seg([x, fl, z], [x, fl + h, z]); seg([x - c, fl, z], [x + c, fl, z]); seg([x, fl, z - c], [x, fl, z + c]); seg([x - c * 0.5, fl + h, z], [x + c * 0.5, fl + h, z]);
+      } else if (t === 'dash') {
+        const a = [rr(-R, R), rr(fl, R), rr(-R, R)], b = [rr(-R, R), rr(fl, R), rr(-R, R)], N = 18;
+        for (let i = 0; i < N; i += 2) { const u = i / N, w = (i + 1) / N; seg(a.map((q, k) => q + (b[k] - q) * u), a.map((q, k) => q + (b[k] - q) * w)); }
+      } else if (t === 'corners') {
+        const L = 0.22 * R;
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const p = [sx * R, fl, sz * R]; seg(p, [p[0] - sx * L, fl, p[2]]); seg(p, [p[0], fl, p[2] - sz * L]); }
+      } else if (t === 'frame') {
+        const ax = rnd() < 0.5 ? 0 : 2, d = (rnd() < 0.5 ? -1 : 1) * R, H = rr(0.8, 1.5) * R;
+        const P = (u, y) => ax === 0 ? [u, y, d] : [d, y, u];
+        seg(P(-R, fl), P(-R, fl + H)); seg(P(-R, fl + H), P(rr(-0.2, 0.8) * R, fl + H));
+        seg(P(R, fl), P(R, fl + 0.18 * R));
+      }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+    spObj = new THREE.LineSegments(g, spMat); spObj.frustumCulled = false; spObj.renderOrder = 0; scene.add(spObj);
+  }
+  function updateSpace() {
+    if (!S.spOn) { if (spObj) spObj.visible = false; return; }
+    rebuildSpace(); spObj.visible = true; spMat.color.set(S.draftColor); spMat.opacity = S.spOpacity;
+  }
+  const GLOBAL_KEYS = new Set(['spOn', 'spCount', 'spSize', 'spSeed', 'spOpacity']);
+
   let presetCam=true;
   try{const _pc=localStorage.getItem('do93.scroll.cs.presetCam'); if(_pc!==null) presetCam=_pc==='1';}catch(e){}
   const PRESET_KEY='do93.scroll.cs.presets';
@@ -782,7 +829,7 @@ export async function mountColoursplash(root, opts = {}) {
   function shapeFits(p){return p&&p.shape&&offs&&p.shape.length===offs.length;}
   function recall(p){
     const prevArea=S.areaSeed,prevN=S.nColors,prevShade=S.shadeSeed,prevCon=S.conSeed,prevParts=S.echoParts,prevF=S.fEchoParts+'|'+S.fEchoAmount+'|'+S.fEchoSeed;
-    for(const k of Object.keys(DEFAULTS)) if(p[k]!==undefined) S[k]=JSON.parse(JSON.stringify(p[k]));
+    for(const k of Object.keys(DEFAULTS)) if(p[k]!==undefined&&!GLOBAL_KEYS.has(k)) S[k]=JSON.parse(JSON.stringify(p[k]));
     if(presetCam&&p.cam) setCamPreset(p);
     if(geo){
       if(S.areaSeed!==prevArea||S.nColors!==prevN) assignAreas();
@@ -815,6 +862,14 @@ export async function mountColoursplash(root, opts = {}) {
     uniforms.uMix.value=t;
     for(const k of['shading','lineOpacity','rotSpeed','scale','echoDelay','echoFeedback','echoOpacity','conLength','conOpacity','fEchoDelay','fEchoFeedback','fEchoOpacity'])
       if(A[k]!==undefined&&B[k]!==undefined) S[k]=lerp(A[k],B[k],t);
+    // on/off switches morph as a fade: an OFF side counts as opacity 0; discrete settings come from the nearer preset
+    const N=t<0.5?A:B;
+    const fadeOn=(onK,opK)=>{if(A[onK]===undefined||B[onK]===undefined) return;
+      const a=A[onK]?A[opK]:0,b=B[onK]?B[opK]:0; S[onK]=!!(A[onK]||B[onK]); S[opK]=lerp(a,b,t);};
+    fadeOn('fEchoOn','fEchoOpacity'); fadeOn('echoOn','echoOpacity'); fadeOn('conOn','conOpacity');
+    for(const k of['fEchoTaps','fEchoColor','echoTaps']) if(N[k]!==undefined) S[k]=N[k];
+    if(N.fEchoParts!==undefined&&(N.fEchoParts!==S.fEchoParts||N.fEchoAmount!==S.fEchoAmount||N.fEchoSeed!==S.fEchoSeed)){
+      S.fEchoParts=N.fEchoParts; S.fEchoAmount=N.fEchoAmount; S.fEchoSeed=N.fEchoSeed; rebuildFaceEchoes();}
     S.bg=lerpHex(A.bg,B.bg,t); S.lineColor=lerpHex(A.lineColor,B.lineColor,t);
     if(A.draftColor&&B.draftColor) S.draftColor=lerpHex(A.draftColor,B.draftColor,t);
     if(shapeFits(A)&&shapeFits(B)){for(let i=0;i<offs.length;i++) offs[i]=lerp(A.shape[i],B.shape[i],t); shapeDirty=true;}
@@ -829,6 +884,8 @@ export async function mountColoursplash(root, opts = {}) {
     if(Array.isArray(st.presets)){presets=st.presets.concat(new Array(NSLOTS).fill(null)).slice(0,NSLOTS); savePresetsLocal();}
     if(st.audio) for(const k of Object.keys(AUD)) if(st.audio[k]!==undefined) AUD[k]=typeof AUD[k]==='object'?{...AUD[k],...st.audio[k]}:st.audio[k];
     AUD.morphOn=true; // website rule: auto morph always on
+    S.spOn=true;
+    AUD.simple={style:'both',amount:1.0,wild:0.83}; applySimple();
     if(st.current) recall(st.current);
     // Always apply session camera regardless of presetCam
     if(st.current?.cam){camera.position.fromArray(st.current.cam); if(st.current.camTarget) controls.target.fromArray(st.current.camTarget);}
@@ -921,6 +978,13 @@ export async function mountColoursplash(root, opts = {}) {
   slider(sb,'conCount','Count',1,CON_MAX,1,f0,()=>S.conCount,v=>S.conCount=v);
   slider(sb,'conLength','Length',0.2,8,0.05,f2,()=>S.conLength,v=>S.conLength=v);
   slider(sb,'conOpacity','Opacity',0,1,0.01,pct,()=>S.conOpacity,v=>S.conOpacity=v);
+  note(sb,'Space lines — still drafting lines in the room around the mesh, so camera moves become visible');
+  row(sb,'Space lines',`<button class="toggle-btn" id="sp-btn">OFF</button>`); $('sp-btn').onclick=()=>{S.spOn=!S.spOn;syncUI();};
+  sliders.spBtn=()=>{$('sp-btn').textContent=S.spOn?'ON':'OFF';$('sp-btn').classList.toggle('on',S.spOn);};
+  slider(sb,'spCount','Elements',1,16,1,f0,()=>S.spCount,v=>S.spCount=v);
+  slider(sb,'spSize','Room size',1.2,5,0.05,f2,()=>S.spSize,v=>S.spSize=v);
+  slider(sb,'spOpacity','Opacity',0,1,0.01,pct,()=>S.spOpacity,v=>S.spOpacity=v);
+  btns(sb,[['New layout',()=>{S.spSeed=(Math.random()*1e9)|0;}]]);
 
   // LOOK section
   sb=section('look','Look');
@@ -1014,6 +1078,7 @@ export async function mountColoursplash(root, opts = {}) {
     sw('cs-bg-sw',S.bg);sw('cs-line-sw',S.lineColor);sw('cs-draft-sw',S.draftColor);
     const tg=(id,on)=>{const el=$(id);if(!el)return;el.textContent=on?'ON':'OFF';el.classList.toggle('on',on);};
     tg('cs-echo-btn',S.echoOn);tg('cs-con-btn',S.conOn);tg('cs-fecho-btn',S.fEchoOn);tg('cs-mod-btn',AUD.amtMod.on);$('cs-con-marks').classList.toggle('on',S.conMarks);
+    sliders.spBtn&&sliders.spBtn();
     $('cs-lines-btn').textContent=S.lines?'ON':'OFF';$('cs-lines-btn').classList.toggle('on',S.lines);
     $('cs-rot-btn').textContent=S.autoRotate?'ON':'OFF';$('cs-rot-btn').classList.toggle('on',S.autoRotate);
     $('cs-rot-val').textContent=S.rotate;
@@ -1106,6 +1171,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(S.autoRotate&&!drag) pivot.rotation.y+=S.rotSpeed*dt;
     if(camDriven) camDriven=false; else controls.update();
     if(geo){recordHistory(now);const dm=1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0);updateEchoes(now,dm);updateFaceEchoes(now,dm);updateCon();}
+    updateSpace();
     renderer.render(scene,camera);
     fpsAcc+=dt;fpsN++;
     if(fpsAcc>0.5){const fps=W('cs-st-fps');if(fps)fps.textContent=Math.round(fpsN/fpsAcc);fpsAcc=0;fpsN=0;}
