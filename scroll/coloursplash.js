@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v27
+// scroll/coloursplash.js  v28
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -1160,8 +1160,9 @@ export async function mountColoursplash(root, opts = {}) {
     pivot.scale.setScalar(S.scale*(1+(AUD.envScale.amt>0?eScale*AUD.envScale.amt*0.5:0)));
     const nF=filled().length;
     if(aPlaying&&AUD.morphOn&&AUD.envMorph.amt>0&&nF>=2) morphDirStep(eMorph*AUD.envMorph.amt*dt);
+    const lagEff=AUD.amtMod.on&&AUD.morphOn?AUD.morphLag+(0.04-AUD.morphLag)*Math.min(1,MOD.spike):AUD.morphLag;
     if(morphActive&&nF>=2){
-      const kl=AUD.morphLag<0.01?1:1-Math.exp(-dt/AUD.morphLag);
+      const kl=lagEff<0.01?1:1-Math.exp(-dt/lagEff);
       const prev=morphPos; morphPos=lerp(morphPos,morphTarget,kl);
       if(Math.abs(morphPos-prev)>1e-5){applyMorph(morphPos);sliders.morph&&sliders.morph();}
     }
