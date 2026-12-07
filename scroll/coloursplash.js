@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v28
+// scroll/coloursplash.js  v29
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -118,6 +118,11 @@ export async function mountColoursplash(root, opts = {}) {
 
   const pivot = new THREE.Group();
   scene.add(pivot);
+
+  // ── Preview mode (before first tap) ─────────────────────────────────────────
+  const PREVIEW_BG = '#E3342A';
+  let _prevMode = true, _prevFade = 0, _prevAxisT = 0;
+  const _prevQ = new THREE.Quaternion(), _prevV = new THREE.Vector3();
 
   function updateCameraForAspect() {
     const aspect = camera.aspect;
@@ -630,7 +635,7 @@ export async function mountColoursplash(root, opts = {}) {
 
   // ── Look (zone: dispatches plyp-bg so grid canvas repaints bg) ──────────────
   function applyLook(){
-    root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:S.bg}));
+    if(_prevFade>=1) root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:S.bg}));
     uniforms.uShade.value=S.shading;
     lineMat.color.set(S.lineColor); lineMat.opacity=S.lineOpacity; if(linesObj) linesObj.visible=S.lines;
     pivot.scale.setScalar(S.scale);
@@ -1147,6 +1152,11 @@ export async function mountColoursplash(root, opts = {}) {
     rafId=null;
     if(!inView){return;}
     const dt=Math.min(0.1,(now-last)/1000); last=now;
+    if(!_prevMode&&_prevFade<1){
+      _prevFade=Math.min(1,_prevFade+dt);
+      const ft=_prevFade*_prevFade*(3-2*_prevFade);
+      root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:lerpHex(PREVIEW_BG,S.bg,ft)}));
+    }
     const rawBass=readBass();
     {const tc=rawBass>bassF?AUD.attack:AUD.release; bassF=tc<1?rawBass:bassF+(rawBass-bassF)*(1-Math.exp(-dt*1000/tc));}
     const bass=bassF;
@@ -1155,7 +1165,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(aPlaying){audioHits(bass,now);} bassPrev=bass;
     const mi=W('cs-meter'); if(mi) mi.style.width=(env*100).toFixed(0)+'%';
     if(fade){const t=Math.min(1,(now-fade.t0)/fade.dur); uniforms.uMix.value=t*t*(3-2*t); if(t>=1) fade=null;}
-    if(S.shiftRate>0&&geo){shiftAcc+=S.shiftRate*dt; if(shiftAcc>=1){shiftFaces(Math.floor(shiftAcc));shiftAcc-=Math.floor(shiftAcc);}}
+    if(S.shiftRate>0&&geo&&_prevFade>=1){shiftAcc+=S.shiftRate*dt; if(shiftAcc>=1){shiftFaces(Math.floor(shiftAcc));shiftAcc-=Math.floor(shiftAcc);}}
     const eScale=routeEnv('envScale',bass,dt),eMorph=routeEnv('envMorph',bass,dt),eEcho=routeEnv('envEcho',bass,dt);
     pivot.scale.setScalar(S.scale*(1+(AUD.envScale.amt>0?eScale*AUD.envScale.amt*0.5:0)));
     const nF=filled().length;
@@ -1169,10 +1179,19 @@ export async function mountColoursplash(root, opts = {}) {
     if(shapeDirty){applyShape();shapeDirty=false;}
     if(computeFaceCentersSoon&&!drag){computeFaceCenters();computeFaceCentersSoon=false;}
     if(linesDirty) rebuildLines();
-    if(S.autoRotate&&!drag) pivot.rotation.y+=S.rotSpeed*dt;
+    if(_prevFade<1){
+      _prevAxisT+=dt*0.07;
+      const at=_prevAxisT,pax=Math.sin(at*0.7),pay=Math.sin(at*1.0+1.2),paz=Math.sin(at*0.4+2.5);
+      const plen=Math.sqrt(pax*pax+pay*pay+paz*paz)||1;
+      _prevV.set(pax/plen,pay/plen,paz/plen);
+      _prevQ.setFromAxisAngle(_prevV,(_prevMode?1:1-_prevFade)*0.15*dt);
+      pivot.quaternion.premultiply(_prevQ);
+    } else if(S.autoRotate&&!drag){
+      pivot.rotation.y+=S.rotSpeed*dt;
+    }
     if(camDriven) camDriven=false; else controls.update();
-    if(geo){recordHistory(now);const dm=1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0);updateEchoes(now,dm);updateFaceEchoes(now,dm);updateCon();}
-    updateSpace();
+    if(geo&&_prevFade>=1){recordHistory(now);const dm=1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0);updateEchoes(now,dm);updateFaceEchoes(now,dm);updateCon();}
+    if(_prevFade>=1) updateSpace();
     renderer.render(scene,camera);
     fpsAcc+=dt;fpsN++;
     if(fpsAcc>0.5){const fps=W('cs-st-fps');if(fps)fps.textContent=Math.round(fpsN/fpsAcc);fpsAcc=0;fpsN=0;}
@@ -1189,6 +1208,7 @@ export async function mountColoursplash(root, opts = {}) {
 
   // tap-to-start audio
   renderer.domElement.addEventListener('click',()=>{
+    _prevMode=false;
     if(!aPlaying&&abuf) startAudio();
     else if(!abuf&&!aPlaying) ensureCtx(); // unlock AudioContext early
   });
