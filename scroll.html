@@ -4,18 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: grid-canvas-v41 -->
+<!-- build: grid-canvas-v42 zone2-assemblage -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
-<link rel="stylesheet" href="/scroll/ply-player.css?v=41">
-<link rel="stylesheet" href="/scroll/coloursplash.css?v=41">
+<link rel="stylesheet" href="/scroll/ply-player.css?v=42">
+<link rel="stylesheet" href="/scroll/assemblage.css?v=42">
+<link rel="stylesheet" href="/scroll/coloursplash.css?v=42">
 <!-- Preload preview renderer's Three.js (plain WebGL, no WebGPU, works on all iPhones) -->
 <link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/three@0.186/build/three.module.js" crossorigin>
-<script src="/scroll/colorpicker.js?v=41" defer></script>
+<script src="/scroll/colorpicker.js?v=42" defer></script>
 <style>
 :root {
   --line:   rgba(255,255,255,0.18);
@@ -54,6 +55,8 @@ html, body { margin: 0; padding: 0; background: #c5172e; /* matches zone-1 bgCol
 <!-- z-index:2 (body) — shared WebGL preview canvas (position:fixed, created by preview-layer.js) -->
 <!-- z-index:2 (body) — zone element (set by preview-layer.js on tap, engine canvas at z-index:2 inside zone) -->
 <section class="scroll-zone" id="zone-ply-player" data-zone="ply-player"></section>
+
+<section class="scroll-zone" id="zone-assemblage" data-zone="assemblage"></section>
 
 <section class="scroll-zone" id="zone-coloursplash" data-zone="coloursplash"></section>
 
@@ -117,7 +120,7 @@ html, body { margin: 0; padding: 0; background: #c5172e; /* matches zone-1 bgCol
   }
   document.addEventListener('wheel', function (e) {
     // Let wheel reach OrbitControls / scroll the console sidebar when open
-    if (e.target.closest('.plyp-active') || e.target.closest('.cs-console.open')) return;
+    if (e.target.closest('.plyp-active') || e.target.closest('.cs-console.open') || e.target.closest('.as-console.as-console-open')) return;
     e.preventDefault();
     var v = vel + e.deltaY * S.gain;
     vel = Math.sign(v) * Math.min(Math.abs(v), S.maxVel);
@@ -126,11 +129,27 @@ html, body { margin: 0; padding: 0; background: #c5172e; /* matches zone-1 bgCol
 })();
 </script>
 <script type="module">
-import { initPreviewLayer } from '/scroll/preview-layer.js?v=41';
+import { initPreviewLayer } from '/scroll/preview-layer.js?v=42';
 const q = new URLSearchParams(location.search);
 const S = window.DO93_SCROLL;
 
-// Zone 2 (Coloursplash): lazy-load engine on first view, audio on tap
+// Zone 2 (Assemblage): lazy-load engine on first view, no audio/tap
+(function () {
+  const el = document.getElementById('zone-assemblage');
+  if (!el) return;
+  let mounted = false;
+  const io = new IntersectionObserver(entries => {
+    if (mounted || !entries.some(e => e.isIntersecting)) return;
+    mounted = true;
+    io.disconnect();
+    import('/scroll/assemblage.js?v=42').then(m => {
+      m.mountAssemblage(el, { imageUrl: 'https://daysof93-cdn.b-cdn.net/assemblage.png' });
+    }).catch(e => console.error('[scroll] assemblage load failed:', e));
+  }, { threshold: 0.01 });
+  io.observe(el);
+})();
+
+// Zone 3 (Coloursplash): lazy-load engine on first view, audio on tap
 (function () {
   const el = document.getElementById('zone-coloursplash');
   if (!el) return;
@@ -139,7 +158,7 @@ const S = window.DO93_SCROLL;
     if (mounted || !entries.some(e => e.isIntersecting)) return;
     mounted = true;
     io.disconnect();
-    import('/scroll/coloursplash.js?v=41').then(m => {
+    import('/scroll/coloursplash.js?v=42').then(m => {
       m.mountColoursplash(el, {
         sessionUrl:     S.CS_SESSION,
         meshUrl:        S.CS_MESH_URL,
@@ -160,7 +179,7 @@ if (q.get('testzones') === '10') {
     el.className = 'scroll-zone scroll-placeholder';
     el.id = `zone-test-${i}`;
     el.dataset.zone = `test-${i}`;
-    el.textContent = `TEST ZONE ${i + 3}`;
+    el.textContent = `TEST ZONE ${i + 4}`;
     document.body.appendChild(el);
     _tzCfg.push({ element: el, skipPreview: true, baseLayer: { bgColor: bg, gridOpacity: i % 2 === 0 ? 1 : 0 } });
   });
@@ -180,6 +199,17 @@ initPreviewLayer([
       meshLineWidth: 1,
       gridScale:     1,
       gridLineWidth: 0.5,
+    },
+  },
+  {
+    element:      document.getElementById('zone-assemblage'),
+    skipPreview:  true,
+    consoleEvent: 'as-toggle-console',
+    baseLayer: {
+      bgColor:       '#a7a7a7',
+      gridScale:     1,
+      gridLineWidth: 0.5,
+      gridOpacity:   0,
     },
   },
   {

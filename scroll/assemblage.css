@@ -1,0 +1,175 @@
+/* scroll/assemblage.css  v42 */
+
+.as-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ── Zone console ─────────────────────────────────────────────────── */
+.as-console {
+  position: absolute;
+  top: 16px;
+  right: 0;
+  width: 282px;
+  max-height: calc(100% - 32px);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(calc(100% + 2px));
+  transition: transform 0.18s ease;
+  background: rgba(16,16,16,0.92);
+  color: #ddd;
+  border: 1px solid #3a3a3a;
+  border-right: none;
+  font: 11px/1.4 'Space Mono', monospace;
+  z-index: 10;
+  pointer-events: none;
+  user-select: none;
+  box-shadow: -4px 0 20px rgba(0,0,0,0.4);
+}
+
+.as-console.as-console-open {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.as-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid #333;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+  cursor: default;
+  flex-shrink: 0;
+  font-size: 10px;
+}
+
+.as-close {
+  background: none;
+  border: 0;
+  color: #888;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.as-close:hover { color: #ddd; }
+
+.as-console-body {
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 10px 12px;
+  flex: 1;
+  overscroll-behavior: contain;
+}
+
+.as-console details {
+  border-bottom: 1px solid #2c2c2c;
+  padding: 2px 0 4px;
+}
+.as-console details:last-child { border-bottom: none; }
+
+.as-console summary {
+  cursor: pointer;
+  padding: 5px 0 3px;
+  font-size: 10px;
+  font-weight: bold;
+  color: #fff;
+  letter-spacing: 0.06em;
+  list-style: none;
+}
+.as-console summary::-webkit-details-marker { display: none; }
+.as-console summary::before {
+  content: '▶ ';
+  color: #666;
+  font-size: 8px;
+}
+.as-console details[open] summary::before { content: '▼ '; }
+
+.as-row {
+  display: grid;
+  grid-template-columns: 96px 1fr 46px;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+}
+.as-row.as-row-2 {
+  grid-template-columns: 96px 1fr;
+}
+
+.as-row label {
+  color: #999;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.as-val {
+  font-size: 9px;
+  text-align: right;
+  color: #777;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.as-row input[type=range] {
+  width: 100%;
+  accent-color: #a0d2ec;
+  height: 14px;
+  cursor: pointer;
+}
+.as-row input[type=color] {
+  width: 100%;
+  height: 18px;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 2px;
+}
+.as-row input[type=number] {
+  width: 100%;
+  background: #111;
+  color: #ccc;
+  border: 1px solid #444;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 10px;
+  box-sizing: border-box;
+  grid-column: 2 / 4;
+}
+.as-row select {
+  width: 100%;
+  background: #111;
+  color: #ccc;
+  border: 1px solid #444;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 10px;
+  grid-column: 2 / 4;
+}
+
+.as-btns {
+  display: flex;
+  gap: 6px;
+  padding: 5px 0 2px;
+}
+.as-btn {
+  flex: 1;
+  background: #2b2b2b;
+  color: #ddd;
+  border: 1px solid #444;
+  border-radius: 3px;
+  padding: 5px 6px;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+  letter-spacing: 0.04em;
+}
+.as-btn:hover { background: #383838; }
