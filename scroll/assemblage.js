@@ -1,57 +1,65 @@
-/* scroll/assemblage.js  v43 — Assemblage zone engine (Zone 2)
+/* scroll/assemblage.js  v44 — Assemblage zone engine (Zone 2)
    mountAssemblage(root, opts)
-   Always BARCODE mode, barAxis='h' (horizontal bars), seed=766.
+   Always BARCODE mode, barAxis='h' (horizontal bars), seed=68296.
    No audio, no tap — runs when in view, pauses when off-screen. */
 
 export function mountAssemblage(root, opts = {}) {
 
   /* ── Elastic scroll config ──────────────────────────────────────────── */
-  const ELASTIC = {
-    gain:      0.0014,   // scroll velocity → spread
-    maxSpread: 3.2,      // maximum spread multiplier
-    stiffness: 24,       // spring k
-    damping:   7,        // spring b (underdamped → slight overshoot)
-    phaseLag:  0.25,     // edge stripes respond slightly less than centre
+  const ELASTIC_DEFAULT = {
+    gain:      0.0014,
+    maxSpread: 1.8,
+    stiffness: 34,
+    damping:   4.5,
+    phaseLag:  0.41,
   };
+  const ELASTIC = { ...ELASTIC_DEFAULT };
 
   /* ── BC fader defaults (barcode mode) ──────────────────────────────── */
   const CFG_DEFAULT = {
     // fader main values
-    pieces:   0.00,
-    spread:   0.068,
-    displace: 0.543,
+    pieces:   0.064,
+    spread:   0.227,
+    displace: 0.693,
     zoom:     0.00,
-    opacity:  0.90,
+    opacity:  0.552,
     mono:     0.15,
     lines:    0.00,
-    reveal:   0.00,
+    reveal:   0.061,
     bright:   0.50,
     // fader small-handle values
-    bcGapVar: 0.25,
-    bcDir:    0.50,
+    bcGapVar: 1,
+    bcDir:    0.299,
     bcSlit:   0.00,
-    bcGuard:  0.00,
-    bcHeight: 0.00,
+    bcGuard:  0.497,
+    bcHeight: 0.379,
     // motion knobs
-    speed:    0.204,
-    travel:   0.946,
-    snap:     0.263,
-    breathe:  0.274,
-    chaos:    0.272,
+    speed:    0.212,
+    travel:   0.381,
+    snap:     0.148,
+    breathe:  0.071,
+    chaos:    0.201,
     // visual
-    seed:        766,
-    bg:          '#ffffff',
+    seed:        68296,
+    bg:          '#0d0c0c',
     border:      'white',
-    borderWidth: 0.25,
+    borderWidth: 0.35,
   };
 
-  const LS_KEY = 'do93.scroll.as.v2';
+  const LS_KEY = 'do93.scroll.as.v3';
   let CFG = { ...CFG_DEFAULT };
   try {
     const s = localStorage.getItem(LS_KEY);
-    if (s) CFG = { ...CFG_DEFAULT, ...JSON.parse(s) };
+    if (s) {
+      const saved = JSON.parse(s);
+      if (saved._elastic) Object.assign(ELASTIC, saved._elastic);
+      const { _elastic, ...cfgSaved } = saved;
+      CFG = { ...CFG_DEFAULT, ...cfgSaved };
+    }
   } catch (_) {}
-  function saveCFG() { try { localStorage.setItem(LS_KEY, JSON.stringify(CFG)); } catch (_) {} }
+  function saveCFG() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify({ ...CFG, _elastic: { ...ELASTIC } })); } catch (_) {}
+  }
 
   const P  = () => ({ pieces: CFG.pieces, spread: CFG.spread, displace: CFG.displace,
                        zoom: CFG.zoom, opacity: CFG.opacity, mono: CFG.mono,
@@ -117,13 +125,20 @@ export function mountAssemblage(root, opts = {}) {
   loadImage(opts.imageUrl || 'https://daysof93-cdn.b-cdn.net/assemblage.png', true);
 
   /* ── Band layout ────────────────────────────────────────────────────── */
+  // Place band as high as possible: cy so that at maxSpread + overshoot the top
+  // stripe stays just inside the zone top (2% margin).
+  const BAND_OVERSHOOT = 0.2;  // extra headroom above maxSpread for spring bounce
+
   function barcodeBox() {
     if (!zW || !zH) return { x: 0, y: 0, w: 1, h: 1 };
     const restH  = zH * 0.30;
     const bandH  = restH + (zH * 0.85 - restH) * clamp(CFG.bcHeight, 0, 1);
     const h      = Math.max(2, Math.round(bandH));
-    const cy     = Math.round(zH / 2);
-    return { x: 0, y: Math.round(cy - h / 2), w: zW, h };
+    const margin = zH * 0.02;
+    const halfH  = h / 2;
+    const cyRaw  = margin + halfH * (ELASTIC.maxSpread + BAND_OVERSHOOT);
+    const cy     = clamp(Math.round(cyRaw), Math.round(margin + halfH), Math.round(zH - margin - halfH));
+    return { x: 0, y: Math.round(cy - halfH), w: zW, h };
   }
 
   /* ── State ──────────────────────────────────────────────────────────── */
@@ -294,7 +309,7 @@ export function mountAssemblage(root, opts = {}) {
     const springF  = (target - _spread) * ELASTIC.stiffness - _spreadVel * ELASTIC.damping;
     _spreadVel    += springF * dt;
     _spread       += _spreadVel * dt;
-    _spread        = Math.max(0.7, _spread);  // slight compression as overshoot lower bound
+    _spread        = Math.max(0.7, _spread);
   }
 
   /* ── Drawing ────────────────────────────────────────────────────────── */
@@ -348,7 +363,9 @@ export function mountAssemblage(root, opts = {}) {
     const dNorm  = halfBandH > 0 ? Math.abs(origCy - bandCy) / halfBandH : 0;
     const eff    = 1 + (_spread - 1) * clamp(1 - ELASTIC.phaseLag * dNorm, 0.1, 1);
     const rawCy  = bandCy + (origCy - bandCy) * eff;
-    const newCy  = bandCy + clamp(rawCy - bandCy, -zH * 0.45, zH * 0.45);
+    // clamp to zone bounds so stripes are never cut at the edges
+    const margin = zH * 0.02;
+    const newCy  = clamp(rawCy, margin + cur.h / 2, zH - margin - cur.h / 2);
     return { x: cur.x, y: newCy - cur.h / 2, w: cur.w, h: cur.h };
   }
 
@@ -463,7 +480,11 @@ export function mountAssemblage(root, opts = {}) {
       <label>SEED</label>
       <input type="number" class="as-seed-num" value="${CFG.seed}" min="0" max="99999" step="1">
     </div>
-    <div class="as-btns"><button class="as-btn" id="as-new-cut">NEW CUT</button></div>
+    <div class="as-btns">
+      <button class="as-btn" id="as-new-cut">NEW CUT</button>
+      <button class="as-btn" id="as-copy-settings">COPY SETTINGS</button>
+      <button class="as-btn" id="as-reset-defaults">RESET</button>
+    </div>
   </details>
   <details><summary>VISUAL</summary>
     <div class="as-row as-row-2" data-key="bg">
@@ -513,6 +534,8 @@ export function mountAssemblage(root, opts = {}) {
       if (valEl) valEl.textContent = EL_MAP[key] === 'gain'
         ? ELASTIC.gain.toFixed(4)
         : Number(e.target.value).toFixed(EL_MAP[key] === 'stiffness' || EL_MAP[key] === 'damping' ? 0 : 2);
+      if (EL_MAP[key] === 'maxSpread') needsRegen = true;  // band position depends on maxSpread
+      saveCFG();
       dirty = true;
       return;
     }
@@ -538,26 +561,57 @@ export function mountAssemblage(root, opts = {}) {
     }
   });
 
-  const seedEl = cons.querySelector('.as-seed-num');
-  if (seedEl) {
-    seedEl.addEventListener('change', () => {
-      CFG.seed = Math.max(0, Math.round(parseFloat(seedEl.value) || 0));
-      seedEl.value = CFG.seed;
-      needsRegen = true; dirty = true; saveCFG(); scheduleRaf();
-    });
+  function wirePerElementHandlers() {
+    const seedEl = cons.querySelector('.as-seed-num');
+    if (seedEl) {
+      seedEl.addEventListener('change', () => {
+        CFG.seed = Math.max(0, Math.round(parseFloat(seedEl.value) || 0));
+        seedEl.value = CFG.seed;
+        needsRegen = true; dirty = true; saveCFG(); scheduleRaf();
+      });
+    }
+
+    const newCutBtn = cons.querySelector('#as-new-cut');
+    if (newCutBtn) {
+      newCutBtn.addEventListener('click', () => {
+        CFG.seed = Math.floor(Math.random() * 90000) + 1000;
+        if (seedEl) seedEl.value = CFG.seed;
+        needsRegen = true; dirty = true; saveCFG(); scheduleRaf();
+      });
+    }
+
+    const closeBtn = cons.querySelector('.as-close');
+    if (closeBtn) closeBtn.addEventListener('click', () => cons.classList.remove('as-console-open'));
+
+    const copyBtn = cons.querySelector('#as-copy-settings');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', () => {
+        const payload = { ...CFG, _elastic: { ...ELASTIC } };
+        const json = JSON.stringify(payload, null, 2);
+        navigator.clipboard.writeText(json).catch(() => {});
+        const a = document.createElement('a');
+        a.href = 'data:application/json,' + encodeURIComponent(json);
+        a.download = 'assemblage-zone2-settings.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      });
+    }
+
+    const resetBtn = cons.querySelector('#as-reset-defaults');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        CFG = { ...CFG_DEFAULT };
+        Object.assign(ELASTIC, ELASTIC_DEFAULT);
+        cons.innerHTML = buildConsoleHTML();
+        wirePerElementHandlers();
+        needsRegen = true; dirty = true;
+        saveCFG(); scheduleRaf(); emitBg();
+      });
+    }
   }
 
-  const newCutBtn = cons.querySelector('#as-new-cut');
-  if (newCutBtn) {
-    newCutBtn.addEventListener('click', () => {
-      CFG.seed = Math.floor(Math.random() * 90000) + 1000;
-      if (seedEl) seedEl.value = CFG.seed;
-      needsRegen = true; dirty = true; saveCFG(); scheduleRaf();
-    });
-  }
-
-  const closeBtn = cons.querySelector('.as-close');
-  if (closeBtn) closeBtn.addEventListener('click', () => cons.classList.remove('as-console-open'));
+  wirePerElementHandlers();
 
   document.addEventListener('as-toggle-console', () => cons.classList.toggle('as-console-open'));
 
