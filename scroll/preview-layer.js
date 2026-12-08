@@ -825,6 +825,9 @@ async function _startEngine(z) {
     return;
   }
 
+  // Only mount PLY Player for zones explicitly configured with sessionUrl + meshUrl
+  if (!z.sessionUrl || !z.meshUrl) return;
+
   let mountPlyPlayer;
   try {
     ({ mountPlyPlayer } = await import('/scroll/ply-player.js?v=40'));

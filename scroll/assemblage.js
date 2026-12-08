@@ -1,4 +1,4 @@
-/* scroll/assemblage.js  v42 — Assemblage zone engine (Zone 2)
+/* scroll/assemblage.js  v43 — Assemblage zone engine (Zone 2)
    mountAssemblage(root, opts)
    Always BARCODE mode, barAxis='h' (horizontal bars), seed=766.
    No audio, no tap — runs when in view, pauses when off-screen. */
@@ -40,12 +40,12 @@ export function mountAssemblage(root, opts = {}) {
     chaos:    0.272,
     // visual
     seed:        766,
-    bg:          '#a7a7a7',
+    bg:          '#ffffff',
     border:      'white',
     borderWidth: 0.25,
   };
 
-  const LS_KEY = 'do93.scroll.as.cfg.v1';
+  const LS_KEY = 'do93.scroll.as.v2';
   let CFG = { ...CFG_DEFAULT };
   try {
     const s = localStorage.getItem(LS_KEY);
@@ -491,8 +491,10 @@ export function mountAssemblage(root, opts = {}) {
   cons.innerHTML = buildConsoleHTML();
   root.appendChild(cons);
 
-  // wheel on the console: stop propagation so inertial-scroll handler doesn't fire
-  cons.addEventListener('wheel', e => { e.stopPropagation(); }, { passive: false });
+  // stop console events from bubbling to the zone element's click/pointerdown listeners
+  cons.addEventListener('wheel',       e => { e.stopPropagation(); }, { passive: false });
+  cons.addEventListener('click',       e => { e.stopPropagation(); });
+  cons.addEventListener('pointerdown', e => { e.stopPropagation(); });
 
   /* ── Console input wiring ───────────────────────────────────────────── */
   const REGEN_KEYS = new Set([
