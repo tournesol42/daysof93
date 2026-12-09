@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v32
+// scroll/coloursplash.js  v33
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -1305,9 +1305,10 @@ export async function mountColoursplash(root, opts = {}) {
     bcOctx.globalAlpha = alpha;
     bcOctx.fillStyle = '#FFFFFF';
     bcOctx.fillRect(0, 0, bcZW, bcZH);
-    // punch transparent holes for each bar (reveals WebGL canvas underneath)
-    bcOctx.globalCompositeOperation = 'destination-out';
-    bcOctx.globalAlpha = 1;
+    // fill each bar with scene bg colour (WebGL canvas bg is transparent, so holes → white)
+    bcOctx.globalCompositeOperation = 'source-over';
+    bcOctx.globalAlpha = alpha;
+    bcOctx.fillStyle = S.bg;
     for (const bar of bcPieces) {
       let bx=bar.x, bw=bar.w, bh=bar.h;
       if (expandT>0) {
