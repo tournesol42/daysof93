@@ -1,4 +1,4 @@
-// scroll/coloursplash.js  v31
+// scroll/coloursplash.js  v32
 // 1:1 port of Coloursplash.html source (geometry, areas, OKLCH, echo, con, presets, morph, shape+undo, keys)
 // Zone adaptations: transparent canvas, root bg + plyp-bg, CDN mesh/session/audio, shared AudioCtx, IntersectionObserver pause
 // export mountColoursplash(root, opts)
@@ -8,6 +8,21 @@ const ADDONS    = 'https://cdn.jsdelivr.net/npm/three@0.186/examples/jsm/';
 const MAXC = 8, NSLOTS = 20;
 const MAX_TAPS = 16, MAX_FTAPS = 12;
 const CON_MAX = 40, CON_SEGS = 8000;
+
+// ── BARCODE_PREVIEW (zone 3 preview: vertical bars over white bg) ─────────────
+const BARCODE_PREVIEW = {
+  // fader values (Tommy's Assemblage export, barcode mode, seed 679)
+  pieces: 0.13, spread: 0.556, displace: 0.716, zoom: 0, opacity: 1,
+  mono: 0, lines: 0.377, reveal: 0, bright: 0.5,
+  // small-handle values
+  bcGapVar: 0.634, bcDir: 0.484, bcSlit: 0, bcGuard: 0, bcHeight: 1,
+  // visual
+  seed: 679, border: 'black', borderWidth: 0.25,
+  // box margins (fraction of zone dims)
+  marginLR: 0.07, marginTB: 0.05,
+  // re-cut bars on each glitch
+  recutOnGlitch: true,
+};
 
 // ── OKLCH helpers (ported verbatim from source) ─────────────────────────────
 function hexToOklch(hex) {
@@ -104,6 +119,13 @@ export async function mountColoursplash(root, opts = {}) {
   renderer.domElement.style.cssText = 'display:block;position:absolute;inset:0;width:100%!important;height:100%!important;touch-action:pan-y;';
   wrap.insertBefore(renderer.domElement, wrap.firstChild);
 
+  // Barcode overlay: 2D canvas above WebGL canvas, below hint/console
+  const bcOverlay = document.createElement('canvas');
+  bcOverlay.style.cssText = 'display:block;position:absolute;inset:0;width:100%!important;height:100%!important;pointer-events:none;z-index:1;';
+  renderer.domElement.after(bcOverlay);
+  const bcOctx = bcOverlay.getContext('2d');
+  root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:'#FFFFFF'}));
+
   const scene = new THREE.Scene();
   scene.background = null;
 
@@ -138,7 +160,7 @@ export async function mountColoursplash(root, opts = {}) {
     setCamPreset(look);
     _prevCamP.copy(camera.position);
     _prevCamT.copy(controls.target);
-    root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:_prevBg}));
+    root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:bcOverlayActive?'#FFFFFF':_prevBg}));
   }
 
   function updateCameraForAspect() {
@@ -154,6 +176,7 @@ export async function mountColoursplash(root, opts = {}) {
     camera.aspect = w/h;
     updateCameraForAspect();
     renderer.setSize(w, h);
+    if(bcOverlayActive) bcNeedsRegen=true;
     scheduleRaf();
   }).observe(wrap);
 
@@ -195,6 +218,11 @@ export async function mountColoursplash(root, opts = {}) {
 
   // ── RNG (source's XOR-shift) ─────────────────────────────────────────────────
   function rng(seed) { let s=(seed>>>0)||1; return()=>{ s^=s<<13; s>>>=0; s^=s>>17; s^=s<<5; s>>>=0; return s/4294967296; }; }
+  function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+
+  // ── Barcode overlay state ─────────────────────────────────────────────────────
+  let bcPieces=[], bcSeed=BARCODE_PREVIEW.seed, bcOverlayActive=true;
+  let bcZW=0, bcZH=0, bcDpr=1, bcNeedsRegen=true;
 
   // ── Geometry prep ────────────────────────────────────────────────────────────
   function prepareGeometry(srcGeos) {
@@ -1190,6 +1218,126 @@ export async function mountColoursplash(root, opts = {}) {
     else if(e.key==='Escape') clearSel();
   });
 
+  // ── Barcode overlay: generate bar layout ─────────────────────────────────────
+  function generateBcPieces(seed) {
+    if (!bcZW || !bcZH) return;
+    const bp = BARCODE_PREVIEW;
+    const box = { x: bcZW*bp.marginLR, y: bcZH*bp.marginTB,
+                  w: bcZW*(1-2*bp.marginLR), h: bcZH*(1-2*bp.marginTB) };
+    const p = { pieces:bp.pieces, spread:bp.spread, displace:bp.displace,
+                zoom:bp.zoom, opacity:bp.opacity, mono:bp.mono,
+                lines:bp.lines, reveal:bp.reveal, bright:bp.bright };
+    const rnd = mulberry32(seed * 6151 + 29);
+    // vertical bars: Lu=width (filled by bars+gaps), Lc=height (bar length)
+    const Lu = box.w, Lc = box.h;
+    const N = Math.round(8 + Math.pow(p.pieces, 1.5) * 292);
+    // bar widths
+    const kR = Math.min(1, p.displace*2), kE = Math.max(0, p.displace*2-1);
+    const a = 1 - 2*bp.bcDir;
+    const ws = [];
+    for (let i = 0; i < N; i++) {
+      const t = N>1 ? i/(N-1) : 0.5;
+      const g = a*t + (1-Math.abs(a))*(1-Math.abs(2*t-1));
+      ws.push(Math.exp(kR*(1-kE)*1.5*(rnd()*2-1) + kE*4*g));
+    }
+    const mean = ws.reduce((s,w)=>s+w,0)/N;
+    // gaps
+    const gapR = Math.pow(p.spread,1.3)*2.2;
+    const gs = [];
+    for (let i = 0; i < N-1; i++)
+      gs.push(gapR*mean*Math.exp(bp.bcGapVar*2.2*(rnd()*2-1)));
+    const total = ws.reduce((s,w)=>s+w,0) + gs.reduce((s,g)=>s+g,0);
+    const k = Lu/total;
+    // guard bars
+    const guardIdx = new Set();
+    if (bp.bcGuard>0.01 && N>=6)
+      [0,Math.floor(N/2)-1,N-2].forEach(j=>{guardIdx.add(j);guardIdx.add(j+1);});
+    const guardExt = bp.bcGuard*0.22*Lc;
+    bcPieces = [];
+    let u = box.x;
+    for (let i = 0; i < N; i++) {
+      const wu = Math.max(0.35, ws[i]*k);
+      const step = Math.floor(rnd()*4)/3;
+      let lc = Lc*(1-p.lines*0.6*step);
+      if (guardIdx.has(i)) lc += guardExt;
+      bcPieces.push({
+        x: u, y: box.y, w: wu, h: lc,
+        tx: box.x + (box.w/N)*i, tw: box.w/N,  // expanded targets
+      });
+      u += wu + (i < N-1 ? gs[i]*k : 0);
+    }
+    bcPieces._box = box;
+  }
+
+  // ── Barcode overlay: draw each frame ─────────────────────────────────────────
+  function drawBcOverlay() {
+    if (!bcOverlayActive || !inView) return;
+    // regen bars if needed
+    if (bcNeedsRegen) {
+      bcDpr = Math.min(window.devicePixelRatio||1, 2);
+      bcZW = wrap.clientWidth || bcZW;
+      bcZH = wrap.clientHeight || bcZH;
+      if (!bcZW || !bcZH) return;
+      const pw = Math.round(bcZW*bcDpr), ph = Math.round(bcZH*bcDpr);
+      if (bcOverlay.width!==pw || bcOverlay.height!==ph) {
+        bcOverlay.width=pw; bcOverlay.height=ph;
+      }
+      generateBcPieces(bcSeed);
+      bcNeedsRegen = false;
+    }
+    if (!bcPieces.length) return;
+    const box = bcPieces._box;
+    // animation params from transition
+    let expandT = 0, alpha = 1;
+    if (!_prevMode) {
+      if (_prevFade >= 1) {
+        bcOverlayActive = false;
+        bcOverlay.style.display = 'none';
+        return;
+      }
+      const ft = _prevFade*_prevFade*(3-2*_prevFade);
+      expandT = Math.min(1, ft*2);           // bars expand in first half
+      alpha = 1 - Math.max(0, (ft-0.5)*2);  // fade out in second half
+    }
+    bcOctx.setTransform(bcDpr, 0, 0, bcDpr, 0, 0);
+    // white background
+    bcOctx.globalCompositeOperation = 'source-over';
+    bcOctx.globalAlpha = alpha;
+    bcOctx.fillStyle = '#FFFFFF';
+    bcOctx.fillRect(0, 0, bcZW, bcZH);
+    // punch transparent holes for each bar (reveals WebGL canvas underneath)
+    bcOctx.globalCompositeOperation = 'destination-out';
+    bcOctx.globalAlpha = 1;
+    for (const bar of bcPieces) {
+      let bx=bar.x, bw=bar.w, bh=bar.h;
+      if (expandT>0) {
+        bx = bar.x + (bar.tx-bar.x)*expandT;
+        bw = bar.w + (bar.tw-bar.w)*expandT;
+        bh = bar.h + (box.h-bar.h)*expandT;
+      }
+      bcOctx.fillRect(bx, bar.y, bw, bh);
+    }
+    // borders (thin black lines at bar edges)
+    if (BARCODE_PREVIEW.borderWidth>0) {
+      bcOctx.globalCompositeOperation = 'source-over';
+      bcOctx.globalAlpha = alpha;
+      bcOctx.strokeStyle = '#000000';
+      bcOctx.lineWidth = BARCODE_PREVIEW.borderWidth/bcDpr;
+      bcOctx.imageSmoothingEnabled = false;
+      for (const bar of bcPieces) {
+        let bx=bar.x, bw=bar.w, bh=bar.h;
+        if (expandT>0) {
+          bx = bar.x + (bar.tx-bar.x)*expandT;
+          bw = bar.w + (bar.tw-bar.w)*expandT;
+          bh = bar.h + (box.h-bar.h)*expandT;
+        }
+        bcOctx.strokeRect(bx, bar.y, bw, bh);
+      }
+    }
+    bcOctx.globalCompositeOperation = 'source-over';
+    bcOctx.globalAlpha = 1;
+  }
+
   // ── Frame loop ────────────────────────────────────────────────────────────────
   let inView=false, rafId=null;
   let last=performance.now(),fpsAcc=0,fpsN=0,shiftAcc=0,env=0;
@@ -1201,7 +1349,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(!_prevMode&&_prevFade<1){
       _prevFade=Math.min(1,_prevFade+dt);
       const ft=_prevFade*_prevFade*(3-2*_prevFade);
-      root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:lerpHex(_prevBg,_sessBg||S.bg,ft)}));
+      root.dispatchEvent(new CustomEvent('plyp-bg',{bubbles:true,detail:lerpHex(bcOverlayActive?'#FFFFFF':_prevBg,_sessBg||S.bg,ft)}));
       if(_sessCamP.lengthSq()>0){camera.position.lerpVectors(_prevCamP,_sessCamP,ft);controls.target.lerpVectors(_prevCamT,_sessCamT,ft);}
     }
     const rawBass=readBass();
@@ -1249,7 +1397,9 @@ export async function mountColoursplash(root, opts = {}) {
             _glitchN=GLITCH.snapsMin+Math.floor(Math.random()*(GLITCH.snapsMax-GLITCH.snapsMin+1));
             const dur=(GLITCH.durMin+Math.random()*(GLITCH.durMax-GLITCH.durMin))/1000;
             _glitchInterval=_glitchN>1?dur/(_glitchN-1):dur;
-            _glitchElapsed=0;_glitchFired=0;_glitchActive=true;
+            _glitchElapsed=0;_glitchFired=0;
+            if(BARCODE_PREVIEW.recutOnGlitch&&bcOverlayActive){bcSeed=(Math.random()*1e9)|0;bcNeedsRegen=true;}
+            _glitchActive=true;
           }
         }
       }
@@ -1260,6 +1410,7 @@ export async function mountColoursplash(root, opts = {}) {
     if(geo){recordHistory(now);const dm=1+(AUD.envEcho.amt>0?eEcho*AUD.envEcho.amt:0);updateEchoes(now,dm);updateFaceEchoes(now,dm);updateCon();}
     updateSpace();
     renderer.render(scene,camera);
+    if(bcOverlayActive) drawBcOverlay();
     fpsAcc+=dt;fpsN++;
     if(fpsAcc>0.5){const fps=W('cs-st-fps');if(fps)fps.textContent=Math.round(fpsN/fpsAcc);fpsAcc=0;fpsN=0;}
     if(flashT&&now-flashT>2500){W('cs-hint').textContent=HINT;flashT=0;}
