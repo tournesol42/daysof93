@@ -1,4 +1,4 @@
-<!-- build: touchdesignertests-v01-init -->
+<!-- build: touchdesignertests-v02-fullpage -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -18,35 +18,35 @@ body {
   margin: 0;
 }
 .td-section {
+  width: 100vw;
   height: 100vh;
   scroll-snap-align: start;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
   position: relative;
-}
-.td-canvas-wrap {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  overflow: hidden;
 }
 .td-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   display: block;
   image-rendering: pixelated;
   cursor: pointer;
 }
 .td-title {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
   font-family: 'Space Mono', monospace;
   font-weight: 400;
   font-size: 11px;
   letter-spacing: 0.12em;
   color: rgba(255,255,255,0.6);
-  margin-top: 12px;
-  text-align: center;
   pointer-events: none;
   user-select: none;
+  white-space: nowrap;
+  z-index: 2;
 }
 .td-play-btn {
   position: absolute;
@@ -56,6 +56,7 @@ body {
   pointer-events: none;
   opacity: 0.85;
   transition: opacity 0.15s;
+  z-index: 2;
 }
 .td-play-btn.hidden {
   opacity: 0;
@@ -65,7 +66,7 @@ body {
 <body>
 
 <script>
-// build: touchdesignertests-v01-init
+// build: touchdesignertests-v02-fullpage
 
 var TD_CDN = 'https://daysof93-cdn.b-cdn.net/Touchdesigner_webtests/';
 var TD_FILES = [
@@ -92,10 +93,12 @@ var VS_SRC = [
 var FS_SRC = [
   'precision highp float;',
   'uniform sampler2D u_tex;',
+  'uniform vec2 u_scale;',
   'varying vec2 v_uv;',
   'void main() {',
-  '  vec3 colour = texture2D(u_tex, vec2(v_uv.x * 0.5, v_uv.y)).rgb;',
-  '  float alpha  = texture2D(u_tex, vec2(v_uv.x * 0.5 + 0.5, v_uv.y)).r;',
+  '  vec2 uv = (v_uv - 0.5) * u_scale + 0.5;',
+  '  vec3 colour = texture2D(u_tex, vec2(uv.x * 0.5,       uv.y)).rgb;',
+  '  float alpha  = texture2D(u_tex, vec2(uv.x * 0.5 + 0.5, uv.y)).r;',
   '  gl_FragColor = vec4(colour * alpha, alpha);',
   '}'
 ].join('\n');
@@ -135,7 +138,11 @@ function initGL(canvas) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-  return gl;
+  // default scale (identity — no cover transform until metadata arrives)
+  var uScaleLoc = gl.getUniformLocation(prog, 'u_scale');
+  gl.uniform2f(uScaleLoc, 1.0, 1.0);
+
+  return { gl: gl, uScaleLoc: uScaleLoc };
 }
 
 function drawFrame(item) {
@@ -144,25 +151,25 @@ function drawFrame(item) {
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
+function updateScale(item) {
+  if (!item.vidW || !item.gl) return;
+  var vAspect = item.vidW / item.vidH;
+  var cAspect = item.canvas.width / item.canvas.height;
+  var sx, sy;
+  if (cAspect > vAspect) { sx = 1.0; sy = vAspect / cAspect; }
+  else                   { sx = cAspect / vAspect; sy = 1.0; }
+  item.gl.uniform2f(item.uScaleLoc, sx, sy);
+}
+
 function resizeItem(item) {
-  if (!item.vidW) return;
   var dpr = window.devicePixelRatio || 1;
-  var maxCssW = window.innerWidth * 0.92;
-  var maxCssH = window.innerHeight * 0.82;
-  var aspect = item.vidW / item.vidH; // half-frame width / full height
-  var cssW = maxCssW;
-  var cssH = cssW / aspect;
-  if (cssH > maxCssH) {
-    cssH = maxCssH;
-    cssW = cssH * aspect;
-  }
-  cssW = Math.round(cssW);
-  cssH = Math.round(cssH);
-  item.canvas.style.width  = cssW + 'px';
-  item.canvas.style.height = cssH + 'px';
-  item.canvas.width  = Math.round(cssW * dpr);
-  item.canvas.height = Math.round(cssH * dpr);
-  if (item.gl) item.gl.viewport(0, 0, item.canvas.width, item.canvas.height);
+  var w = Math.round(window.innerWidth  * dpr);
+  var h = Math.round(window.innerHeight * dpr);
+  item.canvas.width  = w;
+  item.canvas.height = h;
+  if (!item.gl) return;
+  item.gl.viewport(0, 0, w, h);
+  updateScale(item);
 }
 
 function buildSection(file, index) {
@@ -170,9 +177,6 @@ function buildSection(file, index) {
 
   var section = document.createElement('section');
   section.className = 'td-section';
-
-  var wrap = document.createElement('div');
-  wrap.className = 'td-canvas-wrap';
 
   var canvas = document.createElement('canvas');
   canvas.className = 'td-canvas';
@@ -201,6 +205,7 @@ function buildSection(file, index) {
     playBtn: playBtn,
     video: video,
     gl: null,
+    uScaleLoc: null,
     vidW: 0,
     vidH: 0,
     srcLoaded: false,
@@ -208,10 +213,9 @@ function buildSection(file, index) {
   };
 
   video.addEventListener('loadedmetadata', function() {
-    // SBS: each half = videoWidth/2 : videoHeight
     item.vidW = video.videoWidth / 2;
     item.vidH = video.videoHeight;
-    resizeItem(item);
+    updateScale(item);
   });
 
   video.addEventListener('loadeddata', function() {
@@ -221,19 +225,12 @@ function buildSection(file, index) {
     }
   });
 
-  video.addEventListener('play', function() {});
-  video.addEventListener('pause', function() {});
-
   canvas.addEventListener('click', function() {
     togglePlay(item);
   });
-  playBtn.addEventListener('click', function() {
-    togglePlay(item);
-  });
 
-  wrap.appendChild(canvas);
-  wrap.appendChild(playBtn);
-  section.appendChild(wrap);
+  section.appendChild(canvas);
+  section.appendChild(playBtn);
   section.appendChild(titleEl);
   section.appendChild(video);
   document.body.appendChild(section);
@@ -269,7 +266,10 @@ function loadVideo(item) {
 
 function initItemGL(item) {
   if (item.gl) return;
-  item.gl = initGL(item.canvas);
+  var result = initGL(item.canvas);
+  if (!result) return;
+  item.gl = result.gl;
+  item.uScaleLoc = result.uScaleLoc;
 }
 
 // Build all sections
@@ -277,8 +277,9 @@ for (var i = 0; i < TD_FILES.length; i++) {
   buildSection(TD_FILES[i], i);
 }
 
-// Init GL for all items immediately (canvas exists, no src needed)
+// Size canvases and init GL for all items
 for (var j = 0; j < items.length; j++) {
+  resizeItem(items[j]);
   initItemGL(items[j]);
 }
 
