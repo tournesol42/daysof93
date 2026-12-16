@@ -1,0 +1,324 @@
+<!-- build: touchdesignertests-v01-init -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>touchdesigner tests — days of 93</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400&display=swap">
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html {
+  scroll-snap-type: y mandatory;
+  overflow-y: scroll;
+  height: 100%;
+}
+body {
+  background: #000;
+  margin: 0;
+}
+.td-section {
+  height: 100vh;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.td-canvas-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.td-canvas {
+  display: block;
+  image-rendering: pixelated;
+  cursor: pointer;
+}
+.td-title {
+  font-family: 'Space Mono', monospace;
+  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: rgba(255,255,255,0.6);
+  margin-top: 12px;
+  text-align: center;
+  pointer-events: none;
+  user-select: none;
+}
+.td-play-btn {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  opacity: 0.85;
+  transition: opacity 0.15s;
+}
+.td-play-btn.hidden {
+  opacity: 0;
+}
+</style>
+</head>
+<body>
+
+<script>
+// build: touchdesignertests-v01-init
+
+var TD_CDN = 'https://daysof93-cdn.b-cdn.net/Touchdesigner_webtests/';
+var TD_FILES = [
+  'Neon_sbs_crf10.webm',
+  'Neon_sbs_crf18.webm',
+  'TDmovie1_sbs_crf10.webm',
+  'TDmovie1_sbs_crf18.webm'
+];
+
+var PLAY_SVG = '<svg width="56" height="56" viewBox="0 0 56 56" xmlns="http://www.w3.org/2000/svg" fill="none">'
+  + '<circle cx="28" cy="28" r="26" stroke="white" stroke-width="1.5"/>'
+  + '<polygon points="22,18 42,28 22,38" stroke="white" stroke-width="1.5" stroke-linejoin="round" fill="none"/>'
+  + '</svg>';
+
+var VS_SRC = [
+  'attribute vec2 a_pos;',
+  'varying vec2 v_uv;',
+  'void main() {',
+  '  v_uv = vec2(a_pos.x * 0.5 + 0.5, 1.0 - (a_pos.y * 0.5 + 0.5));',
+  '  gl_Position = vec4(a_pos, 0.0, 1.0);',
+  '}'
+].join('\n');
+
+var FS_SRC = [
+  'precision highp float;',
+  'uniform sampler2D u_tex;',
+  'varying vec2 v_uv;',
+  'void main() {',
+  '  vec3 colour = texture2D(u_tex, vec2(v_uv.x * 0.5, v_uv.y)).rgb;',
+  '  float alpha  = texture2D(u_tex, vec2(v_uv.x * 0.5 + 0.5, v_uv.y)).r;',
+  '  gl_FragColor = vec4(colour * alpha, alpha);',
+  '}'
+].join('\n');
+
+var items = [];
+
+function compileShader(gl, type, src) {
+  var s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  return s;
+}
+
+function initGL(canvas) {
+  var gl = canvas.getContext('webgl', { alpha: true })
+          || canvas.getContext('experimental-webgl', { alpha: true });
+  if (!gl) return null;
+
+  var prog = gl.createProgram();
+  gl.attachShader(prog, compileShader(gl, gl.VERTEX_SHADER, VS_SRC));
+  gl.attachShader(prog, compileShader(gl, gl.FRAGMENT_SHADER, FS_SRC));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  var buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER,
+    new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  var aPos = gl.getAttribLocation(prog, 'a_pos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  var tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  return gl;
+}
+
+function drawFrame(item) {
+  var gl = item.gl;
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, item.video);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+function resizeItem(item) {
+  if (!item.vidW) return;
+  var dpr = window.devicePixelRatio || 1;
+  var maxCssW = window.innerWidth * 0.92;
+  var maxCssH = window.innerHeight * 0.82;
+  var aspect = item.vidW / item.vidH; // half-frame width / full height
+  var cssW = maxCssW;
+  var cssH = cssW / aspect;
+  if (cssH > maxCssH) {
+    cssH = maxCssH;
+    cssW = cssH * aspect;
+  }
+  cssW = Math.round(cssW);
+  cssH = Math.round(cssH);
+  item.canvas.style.width  = cssW + 'px';
+  item.canvas.style.height = cssH + 'px';
+  item.canvas.width  = Math.round(cssW * dpr);
+  item.canvas.height = Math.round(cssH * dpr);
+  if (item.gl) item.gl.viewport(0, 0, item.canvas.width, item.canvas.height);
+}
+
+function buildSection(file, index) {
+  var title = file.replace('.webm', '').toLowerCase();
+
+  var section = document.createElement('section');
+  section.className = 'td-section';
+
+  var wrap = document.createElement('div');
+  wrap.className = 'td-canvas-wrap';
+
+  var canvas = document.createElement('canvas');
+  canvas.className = 'td-canvas';
+
+  var playBtn = document.createElement('div');
+  playBtn.className = 'td-play-btn';
+  playBtn.innerHTML = PLAY_SVG;
+
+  var titleEl = document.createElement('div');
+  titleEl.className = 'td-title';
+  titleEl.textContent = title;
+
+  var video = document.createElement('video');
+  video.playsinline = true;
+  video.muted = true;
+  video.setAttribute('playsinline', '');
+  video.setAttribute('muted', '');
+  video.preload = 'none';
+  video.style.display = 'none';
+
+  var item = {
+    index: index,
+    file: file,
+    section: section,
+    canvas: canvas,
+    playBtn: playBtn,
+    video: video,
+    gl: null,
+    vidW: 0,
+    vidH: 0,
+    srcLoaded: false,
+    playing: false
+  };
+
+  video.addEventListener('loadedmetadata', function() {
+    // SBS: each half = videoWidth/2 : videoHeight
+    item.vidW = video.videoWidth / 2;
+    item.vidH = video.videoHeight;
+    resizeItem(item);
+  });
+
+  video.addEventListener('loadeddata', function() {
+    if (!item.gl) return;
+    if (video.readyState >= 2) {
+      drawFrame(item);
+    }
+  });
+
+  video.addEventListener('play', function() {});
+  video.addEventListener('pause', function() {});
+
+  canvas.addEventListener('click', function() {
+    togglePlay(item);
+  });
+  playBtn.addEventListener('click', function() {
+    togglePlay(item);
+  });
+
+  wrap.appendChild(canvas);
+  wrap.appendChild(playBtn);
+  section.appendChild(wrap);
+  section.appendChild(titleEl);
+  section.appendChild(video);
+  document.body.appendChild(section);
+
+  items.push(item);
+  return item;
+}
+
+function togglePlay(item) {
+  if (!item.srcLoaded) {
+    loadVideo(item);
+  }
+  if (item.playing) {
+    item.video.pause();
+    item.playing = false;
+    item.playBtn.classList.remove('hidden');
+  } else {
+    item.video.loop = true;
+    item.video.play().catch(function(){});
+    item.playing = true;
+    item.playBtn.classList.add('hidden');
+  }
+}
+
+function loadVideo(item) {
+  if (item.srcLoaded) return;
+  item.srcLoaded = true;
+  item.video.crossOrigin = 'anonymous';
+  item.video.src = TD_CDN + item.file;
+  item.video.preload = 'auto';
+  item.video.load();
+}
+
+function initItemGL(item) {
+  if (item.gl) return;
+  item.gl = initGL(item.canvas);
+}
+
+// Build all sections
+for (var i = 0; i < TD_FILES.length; i++) {
+  buildSection(TD_FILES[i], i);
+}
+
+// Init GL for all items immediately (canvas exists, no src needed)
+for (var j = 0; j < items.length; j++) {
+  initItemGL(items[j]);
+}
+
+// IntersectionObserver: load src when section approaches viewport
+var observer = new IntersectionObserver(function(entries) {
+  entries.forEach(function(entry) {
+    if (entry.isIntersecting) {
+      var idx = parseInt(entry.target.getAttribute('data-td-idx'), 10);
+      var item = items[idx];
+      if (!item.srcLoaded) {
+        loadVideo(item);
+      }
+    }
+  });
+}, { rootMargin: '100% 0px' });
+
+for (var k = 0; k < items.length; k++) {
+  items[k].section.setAttribute('data-td-idx', k);
+  observer.observe(items[k].section);
+}
+
+// Window resize
+window.addEventListener('resize', function() {
+  for (var n = 0; n < items.length; n++) {
+    resizeItem(items[n]);
+  }
+});
+
+// Shared rAF draw loop
+function rafLoop() {
+  requestAnimationFrame(rafLoop);
+  for (var n = 0; n < items.length; n++) {
+    var it = items[n];
+    if (!it.gl) continue;
+    if (it.playing && it.video.readyState >= 2) {
+      drawFrame(it);
+    }
+  }
+}
+rafLoop();
+</script>
+</body>
+</html>
