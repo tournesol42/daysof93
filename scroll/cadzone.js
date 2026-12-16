@@ -1,4 +1,4 @@
-// scroll/cadzone.js  v49  —  Zone 3 (CAD)
+// scroll/cadzone.js  v50  —  Zone 3 (CAD)
 // 1:1 port of Zone4_CAD.html — all stages 1–6, all defaults, full console
 // Adaptations: mountCadZone(root,opts), no AudioContext creation, no file-drop,
 //              no Space capture, no C key, cad- prefix, cadzone.cfg, ResizeObserver,
@@ -128,7 +128,7 @@ async function _startPlay() {
     if (actx.state === 'suspended') actx.resume();
     const when = actx.currentTime + 0.05;
     srcs = TRACKS.filter(k => bufs[k]).map(k => { const s = actx.createBufferSource(); s.buffer = bufs[k]; s.loop = true; s.loopEnd = loopDur; s.connect(gains[k]); s.start(when); return s; });
-    t0 = when; playing = true; resetCycle();
+    t0 = when; playing = true; resetCycle(); cells = []; gridsArr = [];
   } catch (e) { console.error('[cadzone] decode error', e); loadState = 'error'; }
 }
 
@@ -169,7 +169,7 @@ let items = [], stage = 1, layoutSeed = 1;
 function mk(x, y, w, h, o = {}) {
   return { x, y, tx: x, ty: y, w, h, d: 0, td: 0, born: 0, bornT: 0.35, ph: rnd() * 1000, fq: 0.05 + rnd() * 0.12, kx: 0, ky: 0, alive: 1, ...o };
 }
-let patA = 1, floppyA = 1, playT = 0;
+let patA = 1, playT = 0;
 
 // ── halftone pattern ─────────────────────────────────────────────────────────
 function vnoise(seed) {
@@ -709,16 +709,14 @@ function draw() {
   const unit = Math.min(W, H) / 1000;
   const breathe = stage === 4 ? 1 + 0.12 * S.sizeAmt * A.env : 1 + S.sizeAmt * A.env;
   const jit = stage >= 3 ? S.jitter * A.hat : 0;
-  { const want = !playing ? 1 : stage <= 3 ? 0.6 : 0, k = 1 - Math.exp(-(1 / 60) / (want === 0 ? 0.6 : 0.35));
+  { const want = stage <= 3 ? (playing ? 0.6 : 1) : 0, k = 1 - Math.exp(-(1 / 60) / (want === 0 ? 0.6 : 0.35));
     patA += (want - patA) * k; if (patA > 0.004) drawPat(patA); }
-  floppyA = playing ? Math.max(0, 1 - playT / 0.4) : 1;
   drawPC();
   drawRacers();
   drawCloud();
   g.lineWidth = S.lineW; g.strokeStyle = S.lineCol;
   const list = items.slice().sort((a, b) => (a.w * a.h * (1 - a.d)) - (b.w * b.h * (1 - b.d)));
   for (const it of list) {
-    if (floppyA > 0 && it === items[0]) continue;
     const sc = S.baseSize * unit * breathe * it.born;
     const hw = it.w * sc / 2, hh = it.h * sc / 2;
     const cx = it.cx * W + (jit ? (Math.random() - 0.5) * jit : 0), cy = it.cy * H + (jit ? (Math.random() - 0.5) * jit : 0);
@@ -813,6 +811,7 @@ function frame(now) {
   if (mS) { mS.style.width = (A.env * 100).toFixed(0) + '%'; mD.style.width = (A.dLvl * 100).toFixed(0) + '%'; mK.style.width = (A.kEnv * 100).toFixed(0) + '%'; }
 }
 resetCycle(); items[0].cx = 0.5; items[0].cy = 0.5;
+setStage(4);
 rafId = requestAnimationFrame(frame);
 
 // ── IntersectionObserver: pause off-screen, close console when scrolled away ──
