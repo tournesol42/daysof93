@@ -55,8 +55,8 @@
       },
       "wf": null,
       "morph": {
-        "thr": 20,
-        "amt": 10
+        "thr": 2,
+        "amt": 18
       },
       "disp": null,
       "edges": null
