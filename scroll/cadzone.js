@@ -1,4 +1,4 @@
-// scroll/cadzone.js  v51  —  Zone 3 (CAD)
+// scroll/cadzone.js  v53  —  Zone 3 (CAD)
 // 1:1 port of Zone4_CAD.html — all stages 1–6, all defaults, full console
 // Adaptations: mountCadZone(root,opts), no AudioContext creation, no file-drop,
 //              no Space capture, no C key, cad- prefix, cadzone.cfg, ResizeObserver,
@@ -143,7 +143,7 @@ const A = { env: 0, sPeak: 0.05, dLvl: 0, dPeak: 0.05, dAvg: 0, hat: 0, hPeak: 1
 function analyse(dt, now) {
   if (!playing) {
     const beat = 60 / 105, t = now / 1000;
-    A.env  = 0.62 + 0.3 * Math.sin(t * 0.9) * Math.sin(t * 0.37 + 1.1);
+    A.env  = 0.62 + 0.08 * Math.sin(t * 0.25);
     A.hat  = 0;
     A.hit = 0; A.kick = 0;
     const s16 = Math.floor(t / (beat / 4));
@@ -502,11 +502,11 @@ function update(now) {
   } else if (!S.autoStages) setStage(S.stage);
   if (A.hit) {
     if (stage >= 2 && stage < 4) { spawnSquare(); if (A.hit > 0.8) spawnSquare(); }
-    if (stage >= 3) for (const it of items) if (rnd() < (stage === 4 ? 0.35 : 0.7)) {
+    if (playing && stage >= 3) for (const it of items) if (rnd() < (stage === 4 ? 0.35 : 0.7)) {
       it.kx = (rnd() - 0.5) * 2 * S.moveAmt * (stage === 4 ? 0.35 : 1); it.ky = (rnd() - 0.5) * 2 * S.moveAmt * (stage === 4 ? 0.35 : 1);
       it.kt = 0;
     }
-    if (stage === 4 && A.hit > S.recutThr) buildBoxes((Math.random() * 1e9) | 0);
+    if (playing && stage === 4 && A.hit > S.recutThr) buildBoxes((Math.random() * 1e9) | 0);
   }
   const t = now / 1000, kSnap = 1 - Math.exp(-dt / Math.max(0.005, S.moveSnap));
   for (const it of items) {
