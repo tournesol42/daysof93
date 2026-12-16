@@ -49,9 +49,15 @@
     "audioMorphDir": "fwd",
     "audioLoop": true,
     "audioMod": {
-      "mesh": null,
+      "mesh": {
+        "thr": 20,
+        "amt": 100
+      },
       "wf": null,
-      "morph": null,
+      "morph": {
+        "thr": 20,
+        "amt": 10
+      },
       "disp": null,
       "edges": null
     }
