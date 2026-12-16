@@ -1,4 +1,4 @@
-// scroll/cadzone.js  v50  —  Zone 3 (CAD)
+// scroll/cadzone.js  v51  —  Zone 3 (CAD)
 // 1:1 port of Zone4_CAD.html — all stages 1–6, all defaults, full console
 // Adaptations: mountCadZone(root,opts), no AudioContext creation, no file-drop,
 //              no Space capture, no C key, cad- prefix, cadzone.cfg, ResizeObserver,
@@ -141,7 +141,18 @@ root.addEventListener('cad-start-audio', e => { decodeAndPlay(e.detail); });
 // ── analysis ─────────────────────────────────────────────────────────────────
 const A = { env: 0, sPeak: 0.05, dLvl: 0, dPeak: 0.05, dAvg: 0, hat: 0, hPeak: 1, hit: 0, lastHit: 0, kEnv: 0, kPeak: 0.05, kAvg: 0, kick: 0, lastKick: 0 };
 function analyse(dt, now) {
-  if (!playing) { A.env *= 0.9; A.hat *= 0.9; A.kEnv *= 0.9; A.hit = 0; A.kick = 0; return; }
+  if (!playing) {
+    const beat = 60 / 105, t = now / 1000;
+    A.env  = 0.62 + 0.3 * Math.sin(t * 0.9) * Math.sin(t * 0.37 + 1.1);
+    A.hat  = 0.5 + 0.3 * Math.sin(t * 7.3);
+    A.hit = 0; A.kick = 0;
+    const s16 = Math.floor(t / (beat / 4));
+    if (s16 !== A._s16) { A._s16 = s16; if (Math.random() < 0.45) { A.hit = 0.6 + Math.random() * 0.22; A.lastHit = now; } }
+    const b = Math.floor(t / beat);
+    if (b !== A._b) { A._b = b; if (Math.random() < 0.7) { A.kick = 0.9; A.kEnv = 1; A.lastKick = now; } }
+    A.kEnv *= Math.exp(-dt / 0.12); A.dLvl = A.hit;
+    return;
+  }
   const rms = k => { ans[k].getFloatTimeDomainData(td[k]); let s = 0; for (const v of td[k]) s += v * v; return Math.sqrt(s / td[k].length); };
   const s = rms('sines'); A.sPeak = Math.max(s, A.sPeak * Math.exp(-dt / 6));
   const sn = s / (A.sPeak + 1e-6); A.env += (sn - A.env) * (1 - Math.exp(-dt / (sn > A.env ? 0.03 : 0.25)));
