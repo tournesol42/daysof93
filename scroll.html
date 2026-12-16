@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Days of 93 — Scroll</title>
-<!-- build: grid-canvas-v53 zone3-still-init -->
+<!-- build: grid-canvas-v54 zone3-calm-dots -->
 <meta name="robots" content="noindex,nofollow">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="preconnect" href="https://daysof93-cdn.b-cdn.net" crossorigin>
@@ -163,7 +163,7 @@ const S = window.DO93_SCROLL;
     if (mounted || !entries.some(e => e.isIntersecting)) return;
     mounted = true;
     io.disconnect();
-    import('/scroll/cadzone.js?v=53').then(m => {
+    import('/scroll/cadzone.js?v=54').then(m => {
       m.mountCadZone(el, {});
     }).catch(e => console.error('[scroll] cadzone load failed:', e));
   }, { threshold: 0.01 });

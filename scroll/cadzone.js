@@ -1,4 +1,4 @@
-// scroll/cadzone.js  v53  —  Zone 3 (CAD)
+// scroll/cadzone.js  v54  —  Zone 3 (CAD)
 // 1:1 port of Zone4_CAD.html — all stages 1–6, all defaults, full console
 // Adaptations: mountCadZone(root,opts), no AudioContext creation, no file-drop,
 //              no Space capture, no C key, cad- prefix, cadzone.cfg, ResizeObserver,
@@ -336,7 +336,7 @@ function buildPC() {
       band: ['env', 'hit', 'hat', 'kick'][Math.floor(Math.random() * 4)], gain: 0.15 + Math.pow(Math.random(), 2.5) * 6,
       chance: 0.3 + Math.random() * 0.7, tau: 0.08 + Math.random() * 0.6, j: 0, rank: i / 840 * 2 });
   }
-  for (let i = 0; i < 70; i++) { const q = pc[Math.floor(Math.random() * pc.length)]; q.col = '#d9160b'; q.s = Math.max(q.s, u); }
+  for (let i = 0; i < pc.length; i++) if (i % 12 === 7) { pc[i].col = '#d9160b'; pc[i].s = Math.max(pc[i].s, u); }
   pc.box = { x0: W / 2 - aw / 2, x1: W / 2 + aw / 2, y0: H / 2 - ah / 2, y1: H / 2 + ah / 2 };
 }
 function updatePC(dt) {
@@ -355,10 +355,15 @@ function updatePC(dt) {
       let trig = 0;
       if (q.band === 'hit' && A.hit) trig = A.hit; else if (q.band === 'kick' && A.kick) trig = A.kick;
       else if (q.band === 'hat' && A.hat > 0.7 && Math.random() < 0.15) trig = A.hat;
-      if (trig && Math.random() < q.chance) q.j = Math.max(q.j, q.gain * trig * S.sizeAmt / 1.8);
-      if (q.band === 'env') q.j = Math.max(q.j, q.gain * 0.5 * A.env * S.sizeAmt / 1.8);
+      if (!playing) {
+        if (trig && Math.random() < q.chance * 0.25) q.j = Math.max(q.j, q.gain * trig * S.sizeAmt / 1.8 * 0.5);
+        if (q.band === 'env') q.j = Math.max(q.j, q.gain * 0.5 * A.env * S.sizeAmt / 1.8 * 0.5);
+      } else {
+        if (trig && Math.random() < q.chance) q.j = Math.max(q.j, q.gain * trig * S.sizeAmt / 1.8);
+        if (q.band === 'env') q.j = Math.max(q.j, q.gain * 0.5 * A.env * S.sizeAmt / 1.8);
+      }
     }
-    q.j *= Math.exp(-dt / q.tau);
+    q.j *= Math.exp(-dt / (playing ? q.tau : q.tau * 3));
   }
 }
 function drawPC() {
