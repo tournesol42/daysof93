@@ -144,7 +144,7 @@ function analyse(dt, now) {
   if (!playing) {
     const beat = 60 / 105, t = now / 1000;
     A.env  = 0.62 + 0.3 * Math.sin(t * 0.9) * Math.sin(t * 0.37 + 1.1);
-    A.hat  = 0.5 + 0.3 * Math.sin(t * 7.3);
+    A.hat  = 0;
     A.hit = 0; A.kick = 0;
     const s16 = Math.floor(t / (beat / 4));
     if (s16 !== A._s16) { A._s16 = s16; if (Math.random() < 0.45) { A.hit = 0.6 + Math.random() * 0.22; A.lastHit = now; } }
